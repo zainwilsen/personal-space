@@ -67,6 +67,7 @@ import app.personalspace.vault.domain.model.UserSettings
 import app.personalspace.vault.domain.model.VaultStatisticsOverview
 import app.personalspace.vault.domain.repository.PersonalSpaceRepository
 import app.personalspace.vault.domain.repository.RecycleBinPurgeResult
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
@@ -1924,25 +1925,14 @@ class PersonalSpaceRepositoryImpl @Inject constructor(
 
     override suspend fun permanentlyDeleteBatch(batchId: String) = withContext(Dispatchers.IO) {
         val db = dbHolder.getDatabase()
-
-        // P6 (decision 4): a permanent deletion must never remove a file that a surviving entity
-        // still references, so the whole decision runs under the media write lock — the same lock
-        // every reference-creating path takes. And it refuses to run at all while a restore is in
-        // flight, because the restore's staging swap installs references the caller cannot see.
         MediaReferenceIndex.withMediaLock {
-            if (MediaReferenceIndex.isRestoreInFlight()) {
-                throw IllegalStateException(
-                    "A restore is in progress. Nothing was deleted — retry the permanent deletion after the restore finishes."
-                )
+            check(!MediaReferenceIndex.isRestoreInFlight()) { "Retry deletion after the restore finishes." }
+            val batch = db.recycleBinDao().getDeletedBatch(batchId)
+            if (batch != null) {
+                db.withTransaction { permanentlyDeleteBatchLocked(db, batchId) }
             }
-            permanentlyDeleteBatchLocked(db, batchId)
-            // NOTE (P6 item 8): there is deliberately no orphan sweep here any more. The previous
-            // sweep deleted unreferenced .psenc files straight from the permanent-delete path, which
-            // is exactly the automatic deletion the approved design forbids. Unreferenced files are
-            // now only ever *detected* (read-only) and, if the user asks, moved into quarantine by
-            // OrphanQuarantineManager — never deleted by a delete code path.
+            finishMediaCleanup(db, batchId)
         }
-        Unit
     }
 
     /**
@@ -1974,99 +1964,108 @@ class PersonalSpaceRepositoryImpl @Inject constructor(
         }
     }
 
-    /** The body of [permanentlyDeleteBatch]; always called while holding the media write lock. */
+    @kotlinx.serialization.Serializable
+    private data class PendingMediaCleanup(val images: Set<String>, val attachments: Set<String>)
+
+    private val cleanupDirectory: File
+        get() = File(inlineImageStore.imagesDir.parentFile, "pending_media_cleanup")
+
+    private fun cleanupJournal(batchId: String): android.util.AtomicFile {
+        val name = java.util.UUID.nameUUIDFromBytes(batchId.toByteArray(Charsets.UTF_8))
+        return android.util.AtomicFile(File(cleanupDirectory, "$name.json"))
+    }
+
+    /** Write the cleanup intent before committing any row removal. */
+    private fun stageMediaCleanup(batchId: String, media: PendingMediaCleanup) {
+        if (media.images.isEmpty() && media.attachments.isEmpty()) return
+        val journal = cleanupJournal(batchId)
+        val stream = journal.startWrite()
+        try {
+            stream.write(json.encodeToString(media).toByteArray(Charsets.UTF_8))
+            stream.fd.sync()
+            journal.finishWrite(stream)
+        } catch (failure: Exception) {
+            journal.failWrite(stream)
+            throw failure
+        }
+    }
+
     private suspend fun permanentlyDeleteBatchLocked(db: PersonalSpaceDatabase, batchId: String) {
         val batch = db.recycleBinDao().getDeletedBatch(batchId) ?: return
-
-        // ---- P6: a standalone deleted attachment ------------------------------------------------
-        if (batch.rootEntityType == ROOT_ATTACHMENT) {
-            val row = db.attachmentDao().getAttachmentById(batch.rootEntityId)
-            val path = row?.encryptedRelativePath
-
-            // ORDER MATTERS (found by the P6-F2 failure-injection test): the bytes are attempted
-            // first, while the row still exists. If the unlink throws, the transaction below never
-            // runs, so the row and the batch survive and the attachment remains recoverable. Doing
-            // it the other way round deleted the row and then failed to delete the file, leaving an
-            // unreachable ciphertext that no UI could ever restore or remove.
-            if (path != null && row != null) {
-                val sharedWithOthers = MediaReferenceIndex.attachmentRowsClaiming(db, File(path).name)
-                    .any { it != row.id }
-                if (!sharedWithOthers) {
-                    // Strict: throws when the file could not actually be removed, so the rows below
-                    // are not deleted and the attachment stays recoverable and retryable.
-                    attachmentStorage.deleteEncryptedFileStrict(path)
-                }
-            }
-
-            db.withTransaction {
-                if (row != null) db.attachmentDao().hardDeleteById(row.id)
-                db.recycleBinDao().deleteBatch(batchId)
-            }
-            return
+        val records = db.recordDao().getRecordsByDeletedBatch(batchId)
+        val recordIds = records.map { it.id }
+        val folders = db.folderDao().getFoldersByDeletedBatch(batchId)
+        val attachments = when {
+            batch.rootEntityType == ROOT_ATTACHMENT ->
+                listOfNotNull(db.attachmentDao().getAttachmentById(batch.rootEntityId))
+            recordIds.isNotEmpty() -> db.attachmentDao().getAttachmentsForRecords(recordIds)
+            else -> emptyList()
         }
-
-        // ---- folder / record batches (unchanged behaviour, reference-counted unlink) ------------
-        val foldersInBatch = db.folderDao().getFoldersByDeletedBatch(batchId)
-        val recordsInBatch = db.recordDao().getRecordsByDeletedBatch(batchId)
-        val recordIds = recordsInBatch.map { it.id }
-
-        // Paths are captured BEFORE the transaction: after it the rows are gone and the files could
-        // not be located. Deletion of the bytes happens after the transaction, reference-counted.
-        val attachmentsOfBatch = if (recordIds.isNotEmpty()) {
-            db.attachmentDao().getAttachmentsForRecords(recordIds)
-        } else {
-            emptyList()
+        val versions = records.flatMap { db.recordDao().getVersionsForRecord(it.id) }
+        val images = (records.map { it.description } + versions.map { it.description })
+            .asSequence().flatMap(MediaReferenceIndex::imageIdentifiers).toSet()
+        for (attachment in attachments) {
+            val file = attachmentStorage.resolveEncryptedFile(attachment.encryptedRelativePath)
+            check(!file.exists() || file.isFile) {
+                "The attachment path '${file.name}' is not a file. The item is still in the recycle bin."
+            }
         }
-        val attachmentPaths = attachmentsOfBatch.map { it.encryptedRelativePath }
+        stageMediaCleanup(batchId, PendingMediaCleanup(images, attachments.map { it.encryptedRelativePath }.toSet()))
 
-        db.withTransaction {
-            if (attachmentsOfBatch.isNotEmpty()) {
-                db.attachmentDao().hardDeleteByIds(attachmentsOfBatch.map { it.id })
-            }
-            if (recordIds.isNotEmpty()) {
-                db.recordDao().hardDeleteByIds(recordIds)
-            }
-            if (foldersInBatch.isNotEmpty()) {
-                db.folderDao().hardDeleteByIds(foldersInBatch.map { it.id })
-            }
-            // any attachment batch of these records dies with them
+        if (attachments.isNotEmpty()) db.attachmentDao().hardDeleteByIds(attachments.map { it.id })
+        if (records.isNotEmpty()) {
+            db.recordDao().hardDeleteByIds(recordIds)
             db.recycleBinDao().deleteAttachmentBatchesForRecords(recordIds)
-            db.recycleBinDao().deleteBatch(batchId)
         }
-
-        // Bytes last, and only while nobody else claims them (§4 fix; measured defect in P5).
-        attachmentPaths.distinct().forEach { unlinkAttachmentIfUnreferenced(db, it) }
+        if (folders.isNotEmpty()) db.folderDao().hardDeleteByIds(folders.map { it.id })
+        db.recycleBinDao().deleteBatch(batchId)
     }
 
-    /**
-     * Unlinks one attachment file **only if no row (active or soft-deleted) still references it**.
-     *
-     * Must be called with the media write lock held — the reference set is read and acted on inside
-     * that lock, so no reference can be created between the check and the unlink.
-     */
-    private suspend fun unlinkAttachmentIfUnreferenced(db: PersonalSpaceDatabase, relativePath: String) {
-        val fileName = File(relativePath).name
-        val survivors = MediaReferenceIndex.attachmentRowsClaiming(db, fileName)
-        if (survivors.isEmpty()) {
-            attachmentStorage.deleteEncryptedFile(relativePath)
-        }
+    private suspend fun finishMediaCleanup(db: PersonalSpaceDatabase, batchId: String) {
+        val journal = cleanupJournal(batchId)
+        if (journal.baseFile.exists()) cleanCommittedMedia(db, journal)
     }
 
-    /**
-     * Empties the recycle bin, visiting EVERY batch.
-     *
-     * Previously this was `for (b in batches) permanentlyDeleteBatch(b.batchId)`: one failure (a file
-     * that cannot be unlinked, a restore in flight, a transient IO error) threw out of the loop and
-     * every remaining item was silently left behind, with no indication which item was the problem.
-     * The loop now isolates each batch, keeps failing items in the recycle bin for a later retry, and
-     * returns an explicit report.
-     */
+    private suspend fun cleanCommittedMedia(
+        db: PersonalSpaceDatabase,
+        journal: android.util.AtomicFile
+    ) {
+        val media = json.decodeFromString<PendingMediaCleanup>(journal.readFully().toString(Charsets.UTF_8))
+        db.withTransaction {
+            val imagesInUse = MediaReferenceIndex.referencedImageIdentifiers(db)
+            val attachmentsInUse = MediaReferenceIndex.referencedAttachmentFileNames(db)
+            (media.images - imagesInUse).forEach { inlineImageStore.deleteImageStrict(it) }
+            media.attachments.filter { File(it).name !in attachmentsInUse }.forEach { path ->
+                java.nio.file.Files.deleteIfExists(attachmentStorage.resolveEncryptedFile(path).toPath())
+            }
+        }
+        java.nio.file.Files.deleteIfExists(journal.baseFile.toPath())
+    }
+
     override suspend fun emptyRecycleBin(): RecycleBinPurgeResult = withContext(Dispatchers.IO) {
         purgeBatches(dbHolder.getDatabase().recycleBinDao().getAllDeletedItems())
     }
 
     override suspend fun purgeExpiredRecycleBinItems(): RecycleBinPurgeResult = withContext(Dispatchers.IO) {
-        purgeBatches(dbHolder.getDatabase().recycleBinDao().getExpiredBatches(timeProvider.nowMillis()))
+        val db = dbHolder.getDatabase()
+        val result = purgeBatches(db.recycleBinDao().getExpiredBatches(timeProvider.nowMillis()))
+        MediaReferenceIndex.withMediaLock {
+            check(!MediaReferenceIndex.isRestoreInFlight()) { "Retry cleanup after the restore finishes." }
+            val retained = db.recycleBinDao().getAllDeletedItems().map { cleanupJournal(it.batchId).baseFile.name }.toSet()
+            val pending = cleanupDirectory.listFiles { file -> file.extension == "json" && file.name !in retained }
+            var failure: Exception? = null
+            for (file in pending.orEmpty()) {
+                try {
+                    cleanCommittedMedia(db, android.util.AtomicFile(file))
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    if (failure == null) failure = error else failure.addSuppressed(error)
+                }
+            }
+            failure?.let { throw it }
+        }
+        result
     }
 
     private suspend fun purgeBatches(
@@ -2080,15 +2079,15 @@ class PersonalSpaceRepositoryImpl @Inject constructor(
             if (error == null) {
                 deleted++
             } else {
-                // the batch is deliberately left in place: nothing was removed for it, so the user can
-                // fix the cause (free space, finish the restore) and retry
+                if (error is CancellationException) throw error
+                val retained = dbHolder.getDatabase().recycleBinDao().getDeletedBatch(batch.batchId) != null
                 failed.add(
                     RecycleBinPurgeResult.FailedBatch(
                         batchId = batch.batchId,
                         displayTitle = batch.displayTitle,
                         rootEntityType = batch.rootEntityType,
                         reason = error.message ?: error.javaClass.simpleName,
-                        retained = true
+                        retained = retained
                     )
                 )
             }

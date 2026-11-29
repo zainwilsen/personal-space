@@ -16,12 +16,12 @@ import app.personalspace.vault.core.common.IdGenerator
 import app.personalspace.vault.core.common.TimeProvider
 import app.personalspace.vault.core.security.VaultLockState
 import app.personalspace.vault.core.security.VaultSessionManager
-import app.personalspace.vault.data.attachment.EncryptedAttachmentStorage
 import app.personalspace.vault.data.backup.BackupPackageManager
 import app.personalspace.vault.data.local.db.VaultDatabaseHolder
 import app.personalspace.vault.data.local.entity.BackupMetadataEntity
 import app.personalspace.vault.domain.model.BackupKind
 import app.personalspace.vault.domain.model.SyncHealthState
+import app.personalspace.vault.domain.repository.PersonalSpaceRepository
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -144,32 +144,22 @@ class RecycleBinExpiryWorker @AssistedInject constructor(
     @Assisted appContext: Context,
     @Assisted params: WorkerParameters,
     private val sessionManager: VaultSessionManager,
-    private val dbHolder: VaultDatabaseHolder,
-    private val attachmentStorage: EncryptedAttachmentStorage,
-    private val timeProvider: TimeProvider
+    private val repository: PersonalSpaceRepository
 ) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result {
         if (sessionManager.lockState.value != VaultLockState.UNLOCKED) {
             return Result.success()
         }
-        val db = dbHolder.getDatabase()
-        val expired = db.recycleBinDao().getExpiredBatches(timeProvider.nowMillis())
-        for (batch in expired) {
-            val records = db.recordDao().getRecordsByDeletedBatch(batch.batchId)
-            val recordIds = records.map { it.id }
-            if (recordIds.isNotEmpty()) {
-                val attachments = db.attachmentDao().getAttachmentsForRecords(recordIds)
-                attachments.forEach { attachmentStorage.deleteEncryptedFile(it.encryptedRelativePath) }
-                db.recordDao().hardDeleteByIds(recordIds)
-            }
-            val folders = db.folderDao().getFoldersByDeletedBatch(batch.batchId)
-            if (folders.isNotEmpty()) {
-                db.folderDao().hardDeleteByIds(folders.map { it.id })
-            }
-            db.recycleBinDao().deleteBatch(batch.batchId)
+        return try {
+            val result = repository.purgeExpiredRecycleBinItems()
+            if (result.failed.isEmpty()) Result.success() else Result.retry()
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            android.util.Log.w("RecycleBinExpiryWorker", "Could not finish recycle bin maintenance", failure)
+            Result.retry()
         }
-        return Result.success()
     }
 }
 
