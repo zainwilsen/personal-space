@@ -37,8 +37,6 @@ import java.util.concurrent.atomic.AtomicInteger
  * Maps to the approved decisions:
  *   D1 standalone attachment batches (restore + permanent delete)
  *   D2 refuse deleting an attachment an unsaved draft still holds
- *   D3 quarantine design is NOT implemented here (proposal only) — but nothing in P6 deletes on a
- *      timer, and every deletion path here is reference-counted
  *   D4 reference-counted unlinking for attachments *and* inline images, safe against concurrent
  *      reference creation
  *   D5 active/deleted restore counts + summary

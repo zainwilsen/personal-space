@@ -41,7 +41,6 @@ import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.Backup
 import androidx.compose.material.icons.outlined.CloudSync
 import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.outlined.FolderOff
 import androidx.compose.material.icons.outlined.Fingerprint
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Lock
@@ -165,14 +164,6 @@ fun SettingsHomeScreen(
                     title = "Recycle Bin",
                     subtitle = "Restore or permanently delete deleted items",
                     onClick = { onNavigate(ScreenRoutes.RECYCLE_BIN) }
-                )
-            }
-            item {
-                SettingsNavCard(
-                    icon = Icons.Outlined.FolderOff,
-                    title = "Orphan Quarantine",
-                    subtitle = "Inspect, export, restore or delete unreferenced files",
-                    onClick = { onNavigate(ScreenRoutes.SETTINGS_QUARANTINE) }
                 )
             }
             item {

@@ -26,7 +26,7 @@ android {
         minSdk = 28
         targetSdk = 35
         // Item 6: bumped for the P6–P9 backup/restore work plus the follow-up fixes
-        // (lossless codec recovery, recycle-bin-aware sync tombstones, orphan-quarantine UI,
+        // (lossless codec recovery, recycle-bin-aware sync tombstones,
         // resilient bulk purge). Same backup format (v2), same DB schema (v2), same crypto.
         versionCode = 25
         versionName = "1.4.0"
