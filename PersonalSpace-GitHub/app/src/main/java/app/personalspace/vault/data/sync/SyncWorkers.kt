@@ -76,33 +76,46 @@ class ScheduledDailyBackupWorker @AssistedInject constructor(
         // Refresh a token that is about to expire instead of uploading with a dead one for the
         // rest of the day (the cached `expiresAtMillis` used to be written but never read).
         val session = authManager.getValidSession() ?: return Result.success()
+        val target = backupManager.newRestoreTempFile()
         return try {
-            val fingerprint = backupManager.computeVaultFingerprint()
-            if (fingerprint == backupManager.lastBackupFingerprint()) {
-                return Result.success()
-            }
-            val created = backupManager.createFullBackupFile(BackupKind.FULL_SCHEDULED, recordHistoryInDb = false)
-            val uploaded = remoteDataSource.uploadOrReplaceInAppData(
-                accessToken = session.accessToken,
-                remoteName = BackupPackageManager.DRIVE_BACKUP_NAME,
-                localCiphertextFile = created.file
-            )
-            dbHolder.getDatabase().backupDao().upsert(
-                BackupMetadataEntity(
-                    backupId = created.backupId,
-                    backupKind = BackupKind.FULL_SCHEDULED.name,
-                    destination = "GOOGLE_DRIVE",
-                    locationRef = uploaded.id,
-                    sizeBytes = created.sizeBytes,
-                    recordCount = created.recordCount,
-                    attachmentCount = created.attachmentCount,
-                    sha256Checksum = created.sha256Hex,
-                    verified = true,
-                    succeeded = true,
-                    createdAtMillis = timeProvider.nowMillis()
+            backupManager.withFullDriveBackupLock {
+                val fingerprint = backupManager.computeVaultFingerprint()
+                if (fingerprint == backupManager.lastVerifiedDriveBackupFingerprint() &&
+                    remoteDataSource.listAppDataFiles(session.accessToken, BackupPackageManager.DRIVE_BACKUP_NAME)
+                        .any { it.name == BackupPackageManager.DRIVE_BACKUP_NAME }
+                ) {
+                    return@withFullDriveBackupLock Result.success()
+                }
+                val created = backupManager.createFullBackupFile(
+                    BackupKind.FULL_SCHEDULED, targetFile = target, recordHistoryInDb = false
                 )
-            )
-            Result.success()
+                backupManager.rememberVerifiedDriveBackupFingerprint(null)
+                val uploaded = remoteDataSource.uploadOrReplaceInAppData(
+                    accessToken = session.accessToken,
+                    remoteName = BackupPackageManager.DRIVE_BACKUP_NAME,
+                    localCiphertextFile = created.file
+                )
+                backupManager.verifyUploadedBackup(remoteDataSource, session.accessToken, uploaded, created)
+                dbHolder.getDatabase().backupDao().upsert(
+                    BackupMetadataEntity(
+                        backupId = created.backupId,
+                        backupKind = BackupKind.FULL_SCHEDULED.name,
+                        destination = "GOOGLE_DRIVE",
+                        locationRef = uploaded.id,
+                        sizeBytes = created.sizeBytes,
+                        recordCount = created.recordCount,
+                        attachmentCount = created.attachmentCount,
+                        sha256Checksum = created.sha256Hex,
+                        verified = true,
+                        succeeded = true,
+                        createdAtMillis = timeProvider.nowMillis()
+                    )
+                )
+                if (fingerprint == backupManager.computeVaultFingerprint()) {
+                    backupManager.rememberVerifiedDriveBackupFingerprint(fingerprint)
+                }
+                Result.success()
+            }
         } catch (expired: DriveAuthExpiredException) {
             // A dead OAuth token will never succeed on retry. Record a visible failure so the
             // backup history cannot pretend the daily backup ran, and tell the user what to do.
@@ -110,8 +123,13 @@ class ScheduledDailyBackupWorker @AssistedInject constructor(
                 "Google Drive authorization expired. Reconnect Drive in Settings to resume daily backups."
             )
             Result.failure()
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
+            recordFailedBackup(e.message ?: "Scheduled Drive backup failed.")
             if (runAttemptCount < 3) Result.retry() else Result.failure()
+        } finally {
+            target.delete()
         }
     }
 

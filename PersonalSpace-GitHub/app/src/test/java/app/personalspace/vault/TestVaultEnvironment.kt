@@ -64,6 +64,7 @@ class FakeSharedDriveCloud : DriveRemoteDataSource {
     /** Simulated hidden Google Drive `appDataFolder` (never visible in My Drive). */
     var failNextAppDataUpload: Boolean = false
     var failNextAppDataDownload: Boolean = false
+    var corruptNextAppDataUpload: Boolean = false
     var appDataUploadCount: Int = 0
     private var appDataSeq = 0
 
@@ -90,6 +91,11 @@ class FakeSharedDriveCloud : DriveRemoteDataSource {
         }
         appDataUploadCount++
         val bytes = localCiphertextFile.readBytes()
+        if (corruptNextAppDataUpload) {
+            corruptNextAppDataUpload = false
+            val midpoint = bytes.size / 2
+            bytes[midpoint] = (bytes[midpoint].toInt() xor 1).toByte()
+        }
         val existing = files.values.firstOrNull { it.folderId == APP_DATA_FOLDER && it.name == remoteName }
         val id = existing?.id ?: "appdata-file-${seq++}"
         files[id] = StoredFile(

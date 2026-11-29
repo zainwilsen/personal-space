@@ -2162,49 +2162,61 @@ class PersonalSpaceRepositoryImpl @Inject constructor(
         }
 
     override suspend fun uploadManualBackupToDrive(): BackupHistoryItem = withContext(Dispatchers.IO) {
-        val session = authManager.getValidSession()
-            ?: throw IllegalStateException("Google Drive is not connected. Connect Drive first in Settings.")
-        val created = backupManager.createFullBackupFile(BackupKind.FULL_MANUAL, recordHistoryInDb = false)
-        val now = timeProvider.nowMillis()
-        try {
-            val uploaded = remoteDataSource.uploadOrReplaceInAppData(
-                accessToken = session.accessToken,
-                remoteName = DRIVE_BACKUP_NAME,
-                localCiphertextFile = created.file
-            )
-            val entity = BackupMetadataEntity(
-                backupId = created.backupId,
-                backupKind = BackupKind.FULL_MANUAL.name,
-                destination = "GOOGLE_DRIVE",
-                locationRef = uploaded.id,
-                sizeBytes = created.sizeBytes,
-                recordCount = created.recordCount,
-                attachmentCount = created.attachmentCount,
-                sha256Checksum = created.sha256Hex,
-                verified = true,
-                succeeded = true,
-                createdAtMillis = now
-            )
-            dbHolder.getDatabase().backupDao().upsert(entity)
-            pruneDriveBackups(DRIVE_BACKUPS_KEPT)
-            toBackupDomain(entity)
-        } catch (e: Exception) {
-            val failedEntity = BackupMetadataEntity(
-                backupId = created.backupId,
-                backupKind = BackupKind.FULL_MANUAL.name,
-                destination = "GOOGLE_DRIVE",
-                locationRef = created.file.name,
-                sizeBytes = created.sizeBytes,
-                recordCount = created.recordCount,
-                attachmentCount = created.attachmentCount,
-                sha256Checksum = created.sha256Hex,
-                verified = false,
-                succeeded = false,
-                errorMessage = e.message ?: "Drive backup upload failed",
-                createdAtMillis = now
-            )
-            dbHolder.getDatabase().backupDao().upsert(failedEntity)
-            throw e
+        backupManager.withFullDriveBackupLock {
+            val session = authManager.getValidSession()
+                ?: throw IllegalStateException("Google Drive is not connected. Connect Drive first in Settings.")
+            val target = backupManager.newRestoreTempFile()
+            try {
+                val created = backupManager.createFullBackupFile(
+                    BackupKind.FULL_MANUAL, targetFile = target, recordHistoryInDb = false
+                )
+                val now = timeProvider.nowMillis()
+                try {
+                    backupManager.rememberVerifiedDriveBackupFingerprint(null)
+                    val uploaded = remoteDataSource.uploadOrReplaceInAppData(
+                        accessToken = session.accessToken,
+                        remoteName = DRIVE_BACKUP_NAME,
+                        localCiphertextFile = created.file
+                    )
+                    backupManager.verifyUploadedBackup(remoteDataSource, session.accessToken, uploaded, created)
+                    val entity = BackupMetadataEntity(
+                        backupId = created.backupId,
+                        backupKind = BackupKind.FULL_MANUAL.name,
+                        destination = "GOOGLE_DRIVE",
+                        locationRef = uploaded.id,
+                        sizeBytes = created.sizeBytes,
+                        recordCount = created.recordCount,
+                        attachmentCount = created.attachmentCount,
+                        sha256Checksum = created.sha256Hex,
+                        verified = true,
+                        succeeded = true,
+                        createdAtMillis = now
+                    )
+                    dbHolder.getDatabase().backupDao().upsert(entity)
+                    toBackupDomain(entity)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (e: Exception) {
+                    val failedEntity = BackupMetadataEntity(
+                        backupId = created.backupId,
+                        backupKind = BackupKind.FULL_MANUAL.name,
+                        destination = "GOOGLE_DRIVE",
+                        locationRef = created.file.name,
+                        sizeBytes = created.sizeBytes,
+                        recordCount = created.recordCount,
+                        attachmentCount = created.attachmentCount,
+                        sha256Checksum = created.sha256Hex,
+                        verified = false,
+                        succeeded = false,
+                        errorMessage = e.message ?: "Drive backup upload failed",
+                        createdAtMillis = now
+                    )
+                    dbHolder.getDatabase().backupDao().upsert(failedEntity)
+                    throw e
+                }
+            } finally {
+                target.delete()
+            }
         }
     }
 

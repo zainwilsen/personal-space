@@ -87,6 +87,19 @@ class BackupWhatsAppLikeTest {
         assertFalse(firstBytes!!.contentEquals(secondBytes!!))
     }
 
+    @Test
+    fun `manual backup rejects a corrupt upload even when Drive accepts it`() = runBlocking {
+        deviceA.initializeAndUnlockVault(password)
+        deviceA.authManager.persistAccessToken("token-a")
+        saveNote(deviceA, "Backup contents")
+        cloud.corruptNextAppDataUpload = true
+
+        val failure = runCatching { deviceA.repository.uploadManualBackupToDrive() }.exceptionOrNull()
+
+        assertTrue(failure is java.io.IOException)
+        assertTrue(deviceA.repository.uploadManualBackupToDrive().verified)
+    }
+
     // 4. Disconnect and reconnect
     @Test
     fun `disconnecting clears the session and reconnecting restores upload ability`() = runBlocking {
