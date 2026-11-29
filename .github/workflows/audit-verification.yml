@@ -1,0 +1,41 @@
+name: Audit branch verification
+
+on:
+  push:
+    branches: [codex/reliability-audit]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: PersonalSpace-GitHub
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platforms;android-35 build-tools;35.0.0 platform-tools'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Prepare test evidence directory
+        run: |
+          sudo mkdir -p /home/user/verification/evidence
+          sudo chown -R "$(id -u):$(id -g)" /home/user/verification
+      - name: Run unit tests, lint and debug build
+        run: bash gradlew --no-daemon --console=plain --continue testDebugUnitTest lintDebug assembleDebug
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: audit-verification
+          path: |
+            PersonalSpace-GitHub/app/build/reports/
+            PersonalSpace-GitHub/app/build/test-results/
+            PersonalSpace-GitHub/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: ignore
