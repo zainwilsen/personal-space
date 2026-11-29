@@ -2165,6 +2165,7 @@ class PersonalSpaceRepositoryImpl @Inject constructor(
         backupManager.withFullDriveBackupLock {
             val session = authManager.getValidSession()
                 ?: throw IllegalStateException("Google Drive is not connected. Connect Drive first in Settings.")
+            val fingerprint = backupManager.computeVaultFingerprint()
             val target = backupManager.newRestoreTempFile()
             try {
                 val created = backupManager.createFullBackupFile(
@@ -2193,6 +2194,9 @@ class PersonalSpaceRepositoryImpl @Inject constructor(
                         createdAtMillis = now
                     )
                     dbHolder.getDatabase().backupDao().upsert(entity)
+                    if (fingerprint == backupManager.computeVaultFingerprint()) {
+                        backupManager.rememberVerifiedDriveBackupFingerprint(fingerprint)
+                    }
                     toBackupDomain(entity)
                 } catch (cancelled: CancellationException) {
                     throw cancelled

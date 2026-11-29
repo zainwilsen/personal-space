@@ -16,6 +16,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -97,7 +98,13 @@ class BackupWhatsAppLikeTest {
         val failure = runCatching { deviceA.repository.uploadManualBackupToDrive() }.exceptionOrNull()
 
         assertTrue(failure is java.io.IOException)
+        assertNull(deviceA.backupManager.lastVerifiedDriveBackupFingerprint())
         assertTrue(deviceA.repository.uploadManualBackupToDrive().verified)
+        assertEquals(
+            deviceA.backupManager.computeVaultFingerprint(),
+            deviceA.backupManager.lastVerifiedDriveBackupFingerprint()
+        )
+        assertNull(deviceA.backupManager.lastBackupFingerprint())
     }
 
     // 4. Disconnect and reconnect
@@ -253,7 +260,7 @@ class BackupWhatsAppLikeTest {
         val uploadsAfterManual = cloud.appDataUploadCount
 
         val unchangedFingerprint = deviceA.backupManager.computeVaultFingerprint()
-        assertEquals(unchangedFingerprint, deviceA.backupManager.lastBackupFingerprint())
+        assertEquals(unchangedFingerprint, deviceA.backupManager.lastVerifiedDriveBackupFingerprint())
 
         saveNote(deviceA, "Another note")
         assertNotEquals(unchangedFingerprint, deviceA.backupManager.computeVaultFingerprint())
@@ -269,7 +276,7 @@ class BackupWhatsAppLikeTest {
 
         deviceA.repository.uploadManualBackupToDrive()
         val firstHash = deviceA.backupManager.computeVaultFingerprint()
-        assertEquals(firstHash, deviceA.backupManager.lastBackupFingerprint())
+        assertEquals(firstHash, deviceA.backupManager.lastVerifiedDriveBackupFingerprint())
 
         // A second manual backup of unchanged data still replaces (never duplicates) the cloud file
         deviceA.repository.uploadManualBackupToDrive()
