@@ -1,5 +1,7 @@
 package app.personalspace.vault.data.attachment
 
+import android.util.AtomicFile
+import androidx.room.withTransaction
 import app.personalspace.vault.data.backup.InlineImageStore
 import app.personalspace.vault.data.local.db.PersonalSpaceDatabase
 import kotlinx.serialization.Serializable
@@ -159,53 +161,53 @@ class OrphanQuarantineManager(
      */
     suspend fun quarantine(candidates: List<OrphanCandidate>): QuarantineManifest =
         MediaReferenceIndex.withMediaLock {
-            quarantineDir.mkdirs()
-            val manifest = loadManifest() ?: QuarantineManifest(createdAtMillis = now())
-            // re-check under the lock: the scan may be older than the current state
-            val referencedAttachments = MediaReferenceIndex.referencedAttachmentFileNames(db)
-            val referencedImages = MediaReferenceIndex.referencedImageIdentifiers(db)
-            for (candidate in candidates) {
-                val source = when (candidate.kind) {
-                    KIND_ATTACHMENT -> File(attachmentsDir, candidate.fileName)
-                    else -> File(imagesDir, candidate.fileName)
-                }
-                if (!source.exists()) continue
-                val name = if (candidate.kind == KIND_IMAGE) source.name.substringBefore('.') else source.name
-                val stillReferenced = if (candidate.kind == KIND_IMAGE) name in referencedImages
-                else name in referencedAttachments
-                if (stillReferenced) continue
-                val target = File(quarantineDir, "${candidate.kind.lowercase()}_${source.name}")
-                if (target.exists()) target.delete()   // stale entry from a previous quarantine
-                val before = sha256Of(source)
-                if (before != candidate.sha256Hex) {
-                    // the file changed since the scan — do not move something we did not inspect
-                    continue
-                }
-                if (!source.renameTo(target)) {
-                    source.copyTo(target, overwrite = true)
-                    if (!source.delete()) { target.delete(); continue }
-                }
-                target.setLastModified(candidate.lastModifiedMillis)
-                manifest.entries.removeAll { it.quarantineFileName == target.name }
-                manifest.entries.add(
-                    QuarantinedEntry(
-                        originalRelativePath = "${source.parentFile!!.name}/${source.name}",
-                        quarantineFileName = target.name,
-                        kind = candidate.kind,
-                        sizeBytes = candidate.sizeBytes,
-                        sha256Hex = before,
-                        originalLastModifiedMillis = candidate.lastModifiedMillis,
-                        quarantinedAtMillis = now(),
-                        reason = candidate.reason
+            assertSafeToRun("quarantine")
+            db.withTransaction {
+                val manifest = inspect()
+                val referencedAttachments = MediaReferenceIndex.referencedAttachmentFileNames(db)
+                val referencedImages = MediaReferenceIndex.referencedImageIdentifiers(db)
+                for (candidate in candidates) {
+                    if (candidate.fileName != File(candidate.fileName).name) continue
+                    val source = when (candidate.kind) {
+                        KIND_ATTACHMENT -> File(attachmentsDir, candidate.fileName)
+                        KIND_IMAGE -> File(imagesDir, candidate.fileName)
+                        else -> continue
+                    }
+                    if (!source.isFile || now() - source.lastModified() < minAgeMillis) continue
+                    val stillReferenced = if (candidate.kind == KIND_IMAGE) {
+                        InlineImageStore.normalizeImageReference(source.name) in referencedImages
+                    } else {
+                        source.name in referencedAttachments
+                    }
+                    if (stillReferenced) continue
+                    val before = sha256Of(source)
+                    if (before != candidate.sha256Hex) continue
+                    val target = File(quarantineDir, "${candidate.kind.lowercase()}_${java.util.UUID.randomUUID()}_${source.name}")
+                    manifest.entries.add(
+                        QuarantinedEntry(
+                            originalRelativePath = "${source.parentFile!!.name}/${source.name}",
+                            quarantineFileName = target.name,
+                            kind = candidate.kind,
+                            sizeBytes = source.length(),
+                            sha256Hex = before,
+                            originalLastModifiedMillis = source.lastModified(),
+                            quarantinedAtMillis = now(),
+                            reason = candidate.reason
+                        )
                     )
-                )
+                    writeManifest(manifest)
+                    java.nio.file.Files.move(source.toPath(), target.toPath())
+                }
+                manifest
             }
-            manifestFile.writeText(json.encodeToString(manifest))
-            manifest
         }
 
     /** What is currently held in quarantine (read-only). */
-    fun inspect(): QuarantineManifest = loadManifest() ?: QuarantineManifest(createdAtMillis = now())
+    fun inspect(): QuarantineManifest {
+        val manifest = loadManifest() ?: return QuarantineManifest(createdAtMillis = now())
+        manifest.entries.retainAll { File(quarantineDir, it.quarantineFileName).isFile }
+        return manifest
+    }
 
     /**
      * Copies the whole quarantine folder to [targetDirectory] so the user can take it away.
@@ -224,24 +226,27 @@ class OrphanQuarantineManager(
      * Puts a quarantined file back where it came from. Only meaningful before [emptyQuarantine].
      * @return true when the file is back in the vault with the expected hash.
      */
-    fun restoreEntry(quarantineFileName: String): Boolean {
-        val manifest = loadManifest() ?: return false
-        val entry = manifest.entries.firstOrNull { it.quarantineFileName == quarantineFileName } ?: return false
-        val source = File(quarantineDir, entry.quarantineFileName)
-        if (!source.exists()) return false
-        if (sha256Of(source) != entry.sha256Hex) return false
-        val target = File(filesDir, entry.originalRelativePath)
-        target.parentFile?.mkdirs()
-        if (!source.renameTo(target)) {
-            source.copyTo(target, overwrite = true)
-            if (!source.delete()) return false
+    suspend fun restoreEntry(quarantineFileName: String): Boolean =
+        MediaReferenceIndex.withMediaLock {
+            assertSafeToRun("restore entry")
+            val manifest = inspect()
+            val entry = manifest.entries.firstOrNull { it.quarantineFileName == quarantineFileName }
+                ?: return@withMediaLock false
+            val source = File(quarantineDir, entry.quarantineFileName)
+            if (sha256Of(source) != entry.sha256Hex) return@withMediaLock false
+            val target = File(filesDir, entry.originalRelativePath)
+            if (target.exists()) return@withMediaLock false
+            target.parentFile?.mkdirs()
+            try {
+                java.nio.file.Files.move(source.toPath(), target.toPath())
+            } catch (_: java.nio.file.FileAlreadyExistsException) {
+                return@withMediaLock false
+            }
+            target.setLastModified(entry.originalLastModifiedMillis)
+            manifest.entries.remove(entry)
+            writeManifest(manifest)
+            true
         }
-        target.setLastModified(entry.originalLastModifiedMillis)
-        val remaining = loadManifest() ?: QuarantineManifest(createdAtMillis = now())
-        remaining.entries.removeAll { it.quarantineFileName == quarantineFileName }
-        manifestFile.writeText(json.encodeToString(remaining))
-        return true
-    }
 
     /**
      * Irreversibly deletes everything in quarantine. **Only** ever called from an explicit user
@@ -272,10 +277,24 @@ class OrphanQuarantineManager(
         }
     }
 
-    private fun loadManifest(): QuarantineManifest? = runCatching {
-        if (!manifestFile.exists()) null
-        else json.decodeFromString<QuarantineManifest>(manifestFile.readText())
-    }.getOrNull()
+    private fun loadManifest(): QuarantineManifest? = try {
+        json.decodeFromString<QuarantineManifest>(AtomicFile(manifestFile).readFully().toString(Charsets.UTF_8))
+    } catch (_: java.io.FileNotFoundException) {
+        null
+    }
+
+    private fun writeManifest(manifest: QuarantineManifest) {
+        val file = AtomicFile(manifestFile)
+        val stream = file.startWrite()
+        try {
+            stream.write(json.encodeToString(manifest).toByteArray(Charsets.UTF_8))
+            stream.fd.sync()
+            file.finishWrite(stream)
+        } catch (failure: Exception) {
+            file.failWrite(stream)
+            throw failure
+        }
+    }
 
     private fun sha256Of(file: File): String {
         val md = MessageDigest.getInstance("SHA-256")

@@ -239,6 +239,21 @@ class OrphanQuarantineTest {
         }
 
     @Test
+    fun `restore collision preserves both live and quarantined bytes`() = runBlocking {
+        val live = File(rig.attachmentStorage.encryptedDir, "collision.psenc")
+        live.writeText("quarantined")
+        ageIt(live)
+        val entry = quarantine.quarantine(quarantine.scan().candidates).entries.single()
+        live.writeText("new live data")
+
+        assertFalse(quarantine.restoreEntry(entry.quarantineFileName))
+
+        assertEquals("new live data", live.readText())
+        assertEquals("quarantined", File(quarantine.quarantineDir, entry.quarantineFileName).readText())
+        assertEquals(entry, quarantine.inspect().entries.single())
+    }
+
+    @Test
     fun `P6-Q6 quarantine refuses to run during a restore and never touches referenced files`() =
         runBlocking {
             val rec = rig.repository.saveRecord(null, "Live", "b", null, null, emptyList())
