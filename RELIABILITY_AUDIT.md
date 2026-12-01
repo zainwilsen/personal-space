@@ -1,4 +1,4 @@
-# Personal Space reliability audit
+# Notex reliability audit
 
 ## Status
 
@@ -17,9 +17,9 @@ Source tracing also confirmed that the baseline already protected soft-deleted a
 
 ## Changes and regression coverage
 
-- `de4c6b4` changes PersonalSpaceRepositoryImpl, MediaReferenceIndex, InlineImageStore and SyncWorkers. RecycleBinAndMediaDeletionTest adds cases for the recently deleted image, repeated deletion, expiry with a shared attachment, and deferred unlink retry.
+- `de4c6b4` changes NotexRepositoryImpl, MediaReferenceIndex, InlineImageStore and SyncWorkers. RecycleBinAndMediaDeletionTest adds cases for the recently deleted image, repeated deletion, expiry with a shared attachment, and deferred unlink retry.
 - `20e2589` changes BackupGenerationManager and adds a corrupted-index recovery case in BackupGenerationTest.
-- `acf15d4` changes BackupPackageManager, PersonalSpaceRepositoryImpl and SyncWorkers. BackupWhatsAppLikeTest and its fake Drive backend cover acceptance of corrupted bytes by the server followed by verification failure and retry.
+- `acf15d4` changes BackupPackageManager, NotexRepositoryImpl and SyncWorkers. BackupWhatsAppLikeTest and its fake Drive backend cover acceptance of corrupted bytes by the server followed by verification failure and retry.
 
 The recycle bin continues to retain soft-deleted items for 30 days. The patch keeps the existing encryption, passwordless restore, single full Drive backup name and local-only reminders. No Room schema migration or backup format version change is needed. Existing databases and archives still need backward compatibility execution against the patched build. Signing, CI workflow configuration and supported architectures were left as configured.
 

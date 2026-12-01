@@ -29,7 +29,7 @@ jobs:
 
     defaults:
       run:
-        working-directory: PersonalSpace-GitHub
+        working-directory: Notex-GitHub
 
     steps:
       - name: Checkout
@@ -60,7 +60,7 @@ jobs:
             ~/.gradle/caches/modules-2
             ~/.gradle/caches/transforms-3
             ~/.gradle/caches/jars-9
-          key: gradle-${{ runner.os }}-${{ hashFiles('PersonalSpace-GitHub/**/*.gradle.kts', 'PersonalSpace-GitHub/gradle/libs.versions.toml', 'PersonalSpace-GitHub/gradle/wrapper/gradle-wrapper.properties') }}
+          key: gradle-${{ runner.os }}-${{ hashFiles('Notex-GitHub/**/*.gradle.kts', 'Notex-GitHub/gradle/libs.versions.toml', 'Notex-GitHub/gradle/wrapper/gradle-wrapper.properties') }}
           restore-keys: |
             gradle-${{ runner.os }}-
 
@@ -112,7 +112,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: test-results
-          path: PersonalSpace-GitHub/app/build/test-results/testDebugUnitTest/*.xml
+          path: Notex-GitHub/app/build/test-results/testDebugUnitTest/*.xml
           if-no-files-found: warn
 
       - name: Test summary
@@ -191,14 +191,14 @@ jobs:
         run: |
           VNAME=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
           cp app/build/outputs/apk/release/app-release.apk \
-             "app/build/outputs/apk/release/PersonalSpace_v${VNAME}-release.apk"
-          echo "APK_NAME=PersonalSpace_v${VNAME}-release.apk" >> "$GITHUB_ENV"
+             "app/build/outputs/apk/release/Notex_v${VNAME}-release.apk"
+          echo "APK_NAME=Notex_v${VNAME}-release.apk" >> "$GITHUB_ENV"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: PersonalSpace-release-apk
-          path: PersonalSpace-GitHub/app/build/outputs/apk/release/PersonalSpace_v*-release.apk
+          name: Notex-release-apk
+          path: Notex-GitHub/app/build/outputs/apk/release/Notex_v*-release.apk
           retention-days: 90
 
       - name: Upload verification files
@@ -207,9 +207,9 @@ jobs:
         with:
           name: apk-verification
           path: |
-            PersonalSpace-GitHub/badging.txt
-            PersonalSpace-GitHub/certs.txt
-            PersonalSpace-GitHub/apk-sha256.txt
+            Notex-GitHub/badging.txt
+            Notex-GitHub/certs.txt
+            Notex-GitHub/apk-sha256.txt
           if-no-files-found: ignore
 
       # ---------------------------------------------------------------- release
@@ -218,14 +218,14 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ github.run_number }}
-          name: Personal Space ${{ github.run_number }}
+          name: Notex ${{ github.run_number }}
           body: |
             Automated release build.
 
             - APK: `${{ env.APK_NAME }}`
             - Signing key verified identical to previous releases (upgrade-safe)
             - Full unit test suite executed before the build
-          files: PersonalSpace-GitHub/app/build/outputs/apk/release/PersonalSpace_v*-release.apk
+          files: Notex-GitHub/app/build/outputs/apk/release/Notex_v*-release.apk
           draft: false
           prerelease: false
         env:

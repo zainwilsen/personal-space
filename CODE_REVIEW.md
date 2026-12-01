@@ -1,7 +1,7 @@
-# Code Review — Personal Space (Android / Kotlin)
+# Code Review — Notex (Android / Kotlin)
 
 **Branch:** `arena/4ad6ea3c-personal-space` · **Date:** 2026-11-26
-**Scope:** `PersonalSpace-GitHub/app/src/main`, `app/src/test`, `build.gradle.kts`, `.github/workflows`
+**Scope:** `Notex-GitHub/app/src/main`, `app/src/test`, `build.gradle.kts`, `.github/workflows`
 **Method:** static review (padh kar + cross-check). ⚠️ Is sandbox me JDK / Android SDK nahi hai aur Maven Central allowlist me nahi hai, isliye `./gradlew test` / `assembleRelease` **chalana possible nahi tha** — neeche ke findings code-reading par based hain, runtime proof nahi.
 
 ---
@@ -84,7 +84,7 @@ tmp.writeText(json.encodeToString(record), Charsets.UTF_8)   // files/vault_keys
 ```
 
 * `auto_open_vdk.json` me **poora 256-bit Vault Data Key** sirf Base64 me pada hai. Base64 encryption nahi hai. Is file ko padhne wala (root, forensic image, koi bhi app-data access) SQLCipher DB key + attachment key + backup keys derive kar sakta hai — bina master password / biometric ke.
-* `VaultSessionManager.requireSubKeys()` (`:141`): `if (vaultKeyManager.hasAutoOpenVault()) { ... _lockState.value = UNLOCKED; return autoKeys }` — yani `lockVault()` ke **turant baad** koi bhi DB access vault ko khud hi unlock kar deta hai. `PersonalSpaceNavHost.kt:61` aur `:103,108` har composition/launch par `ensureAutoUnlocked()` call karte hain.
+* `VaultSessionManager.requireSubKeys()` (`:141`): `if (vaultKeyManager.hasAutoOpenVault()) { ... _lockState.value = UNLOCKED; return autoKeys }` — yani `lockVault()` ke **turant baad** koi bhi DB access vault ko khud hi unlock kar deta hai. `NotexNavHost.kt:61` aur `:103,108` har composition/launch par `ensureAutoUnlocked()` call karte hain.
 * `createNewVault()` ka production me **koi caller nahi hai** (`grep` confirm). Default master password hardcode hai: `"personal-space-auto-vault"` (`:107`), Argon2 bhi weak `4096 KiB / 1 iteration` (`:106`).
 
 **Asar:** "Encrypted vault / Master Password / Biometric / Auto-lock" sab decorative ban jate hain. Ye intentional "frictionless" design lagta hai (tests bhi `RecoveryBypassProbeTest.kt:62` me isse "production parity" bolte hain), par security claim ke saath match nahi karta.
@@ -158,7 +158,7 @@ Restore transaction ye clear karta hai: drafts, versions, attachments, deleted b
 ---
 
 ### 7. Recurring reminder ek missed alarm ke baad hamesha ke liye band
-`data/repository/PersonalSpaceRepositoryImpl.kt:1667-1700` · `data/reminder/ReminderSystem.kt:337-360`
+`data/repository/NotexRepositoryImpl.kt:1667-1700` · `data/reminder/ReminderSystem.kt:337-360`
 
 `refreshMissedReminders()` (dashboard khulne par `preloadStartupData()` se call) 60 sec se zyada overdue `PENDING`/`SNOOZED` reminder ko `MISSED` mark kar deta hai — **chahe wo DAILY/WEEKLY/MONTHLY ho**. Recurrence sirf `completeReminder()` / notification "Complete" action me advance hoti hai. `MISSED` hone ke baad na koi naya alarm schedule hota hai, na mirror entry clean hoti hai, na `ReminderAlarmReceiver` usse sambhalta hai (wo sirf notification post karta hai).
 
@@ -249,7 +249,7 @@ Teeno receivers `CoroutineScope(SupervisorJob() + Dispatchers.IO).launch { ... }
 **Fix:** `SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, e -> ... }`, `valueOf` ko safe parser se badlo, aur `finally { pendingResult.finish() }` ke saath ek `catch` me graceful notification/error log rakho.
 
 ### 15. Reminders UI aadha wired hai
-`presentation/navigation/PersonalSpaceNavHost.kt:135-136, 168, 182, 212` · `ScreenRoutes.kt`
+`presentation/navigation/NotexNavHost.kt:135-136, 168, 182, 212` · `ScreenRoutes.kt`
 
 ```kotlin
 onOpenReminders = {}, onOpenReminder = {}, onAddLinkedReminder = {}, ...
@@ -275,13 +275,13 @@ Class doc bolta hai *"ephemeral … purged on lock and startup"*. Reality: `purg
 | 17a | `BackupPackageManager.kt:912` | `val previousMoved = attachmentsDir.exists() && attachmentsDir.renameTo(previousDir)` — variable kabhi check nahi hota. Rename fail hone par purane encrypted files live dir me reh jate hain (orphans) aur restore phir bhi "verified" keh deta hai. |
 | 17b | `BackupPackageManager.kt:703-704` | `runCatching { publishToExternalStorage(...) }` / `rememberBackupFingerprint(...)` failure chupcha dete hain — user ko external copy mila ya nahi, pata nahi. |
 | 17c | `GoogleDriveSyncService.kt:393-435` | 0-byte file ka resumable upload: agar server 308 de to `if (totalLength == 0L) break` loop tod deta hai aur `"Resumable upload terminated without final confirmation."` throw. PUT requests me `Authorization` header bhi nahi (session URI usually kaafi hai, par Google recommend karta hai). |
-| 17d | `PersonalSpaceRepositoryImpl.kt:1520` | `saveReminder()` past `scheduledAtMillis` accept kar leta hai → alarm turant fire. Dialog/VM me `require(trigger > now)` chahiye. |
+| 17d | `NotexRepositoryImpl.kt:1520` | `saveReminder()` past `scheduledAtMillis` accept kar leta hai → alarm turant fire. Dialog/VM me `require(trigger > now)` chahiye. |
 | 17e | `BackupPackageManager.kt:1740-1752` | `orderFoldersTopologically()` cycle me depth 128 par ruk jata hai; `validateSnapshotRelationships()` cycle detect nahi karta. `PRAGMA foreign_keys=ON` ke saath crafted backup restore ko rollback karwa sakta hai. |
 | 18a | `app/build.gradle.kts:37` | `abiFilters += listOf("arm64-v8a")` → x86_64 emulator aur 32-bit devices par app install nahi hogi; `androidTest` standard CI emulator par nahi chal sakti. APK size ke liye samajh aata hai, par trade-off document karo. |
 | 18b | `app/build.gradle.kts:50-58, 93` | "Release" APK debug keystore (`android`/`androiddebugkey`) se sign, `abortOnError = false` + `checkReleaseBuilds = false` lint ko chupcha dete hain. |
 | 18c | Code + workflow | `GOOGLE_DRIVE_SETUP.md` aur `GITHUB_ACTIONS_SETUP.md` ka zikr hai (`build.gradle.kts:52`, `GoogleDriveSyncService.kt:128,134`, workflow `:10,:77`) par repo me **ek bhi `.md` file nahi hai** (`git ls-files` = 132, 0 markdown). Broken docs links. |
 | 18d | `app/src/test/**` (30 files) | Evidence `/home/user/verification/evidence/...` hardcoded; CI isliye `sudo mkdir -p /home/user/verification/evidence` karta hai (workflow `:102-105`). Kisi aur machine / Windows / CI me tests `FileNotFoundException` se fail honge. `SampleBackupDumpTest.kt:69,175` to **decrypted snapshot plaintext** `/home/user/audit_sample_dump.txt` me likhta hai. |
-| 18e | `PersonalSpaceRepositoryImpl.kt:2240` / `SettingsViewModel.kt:503` | Restore/lock ke baad repository ke `@Volatile cachedOverview / cachedFoldersList / cachedRecordsById` invalidate nahi hote; `latestCached*()` callers ko purana data mil sakta hai. |
+| 18e | `NotexRepositoryImpl.kt:2240` / `SettingsViewModel.kt:503` | Restore/lock ke baad repository ke `@Volatile cachedOverview / cachedFoldersList / cachedRecordsById` invalidate nahi hote; `latestCached*()` callers ko purana data mil sakta hai. |
 
 ---
 
