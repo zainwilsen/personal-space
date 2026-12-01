@@ -34,9 +34,6 @@ class InlineImageStore @Inject constructor(
         const val ENCRYPTED_SUFFIX = ".psenc"
         private const val LEGACY_RAW_SUFFIX = ".img"
 
-        /** Images are bounded; anything bigger is not an inline image and is not hashed in memory. */
-        private const val MAX_IN_MEMORY_IMAGE_BYTES = 64L * 1024 * 1024
-
         /**
          * P6: the same normalisation as [normalizeReference], but static, so reference counting can
          * run without an instance (the reference index must work before/independent of the store).
@@ -81,20 +78,11 @@ class InlineImageStore @Inject constructor(
     suspend fun plaintextDigest(identifier: String): Pair<String, Long>? = withContext(Dispatchers.IO) {
         val encrypted = encryptedFile(identifier)
         if (!encrypted.exists()) return@withContext null
-        if (encrypted.length() > MAX_IN_MEMORY_IMAGE_BYTES) return@withContext null
         val key = sessionManager.requireSubKeys().attachmentMasterKey.copyOf()
-        val sink = java.io.ByteArrayOutputStream()
         try {
-            val size = AttachmentChunkCipher.decryptStream(
-                attachmentMasterKey = key,
-                attachmentId = cipherReference(identifier),
-                input = FileInputStream(encrypted).buffered(),
-                output = sink
-            )
-            val digest = java.security.MessageDigest.getInstance("SHA-256")
-            digest.update(sink.toByteArray())
-            sink.reset()
-            digest.digest().joinToString("") { "%02x".format(it) } to size
+            encrypted.inputStream().buffered().use { input ->
+                AttachmentChunkCipher.plaintextDigest(key, cipherReference(identifier), input)
+            }
         } catch (e: Exception) {
             null
         } finally {

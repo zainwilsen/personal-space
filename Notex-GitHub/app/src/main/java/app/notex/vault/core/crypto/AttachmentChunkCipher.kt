@@ -129,6 +129,25 @@ object AttachmentChunkCipher {
         output: OutputStream,
         expectedSha256Hex: String? = null
     ): Long {
+        val (hash, size) = decryptAndHash(attachmentMasterKey, attachmentId, input, output)
+        if (expectedSha256Hex != null && !hash.equals(expectedSha256Hex, ignoreCase = true)) {
+            throw CryptoAuthException("Attachment integrity hash mismatch after decryption")
+        }
+        return size
+    }
+
+    fun plaintextDigest(
+        attachmentMasterKey: ByteArray,
+        attachmentId: String,
+        input: InputStream
+    ): Pair<String, Long> = decryptAndHash(attachmentMasterKey, attachmentId, input, null)
+
+    private fun decryptAndHash(
+        attachmentMasterKey: ByteArray,
+        attachmentId: String,
+        input: InputStream,
+        output: OutputStream?
+    ): Pair<String, Long> {
         require(attachmentMasterKey.size == VaultCryptoEngine.KEY_BYTES) {
             "Attachment master key must be 32 bytes"
         }
@@ -190,7 +209,7 @@ object AttachmentChunkCipher {
 
                 if (plainBytes.isNotEmpty()) {
                     sha256.update(plainBytes)
-                    output.write(plainBytes)
+                    output?.write(plainBytes)
                     totalPlain += plainBytes.size
                     plainBytes.fill(0)
                 }
@@ -198,15 +217,9 @@ object AttachmentChunkCipher {
                 sawFinalChunk = isFinal
                 chunkIndex++
             }
-            output.flush()
-
-            if (expectedSha256Hex != null) {
-                val actualHex = sha256.digest().joinToString("") { "%02x".format(it) }
-                if (!actualHex.equals(expectedSha256Hex, ignoreCase = true)) {
-                    throw CryptoAuthException("Attachment integrity hash mismatch after decryption")
-                }
-            }
-            return totalPlain
+            output?.flush()
+            val hash = sha256.digest().joinToString("") { "%02x".format(it) }
+            return hash to totalPlain
         } finally {
             fileKey.fill(0)
         }

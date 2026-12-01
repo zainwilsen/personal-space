@@ -31,6 +31,11 @@ class AttachmentChunkCipherTest {
         assertEquals(encryptedBytes.size.toLong(), outcome.totalCiphertextBytes)
         assertEquals(VaultCryptoEngine.sha256Hex(plainBytes), outcome.plaintextSha256Hex)
 
+        assertEquals(
+            outcome.plaintextSha256Hex to outcome.totalPlaintextBytes,
+            AttachmentChunkCipher.plaintextDigest(masterKey, "att-multi-chunk-001", encryptedBytes.inputStream())
+        )
+
         // Verify ciphertext does not leak plaintext slice
         val probeSlice = plainBytes.copyOfRange(100, 164)
         assertFalse(encryptedBytes.toList().windowed(probeSlice.size).any { it.toByteArray().contentEquals(probeSlice) })

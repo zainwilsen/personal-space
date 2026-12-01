@@ -1,5 +1,3 @@
-import java.util.Properties
-
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
@@ -9,14 +7,6 @@ plugins {
     alias(libs.plugins.hilt)
 }
 
-val localProps = Properties().apply {
-    val file = rootProject.file("local.properties")
-    if (file.exists()) {
-        file.inputStream().use { load(it) }
-    }
-}
-val configuredDriveClientId: String = localProps.getProperty("google.oauth.client.id", "").trim()
-
 android {
     namespace = "app.notex.vault"
     compileSdk = 35
@@ -25,11 +15,8 @@ android {
         applicationId = "app.notex"
         minSdk = 28
         targetSdk = 35
-        // Item 6: bumped for the P6–P9 backup/restore work plus the follow-up fixes
-        // (lossless codec recovery, recycle-bin-aware sync tombstones,
-        // resilient bulk purge). Same backup format (v2), same DB schema (v2), same crypto.
-        versionCode = 25
-        versionName = "1.4.0"
+        versionCode = 26
+        versionName = "1.4.1"
 
         // Ship only the 64-bit ARM native libraries (SQLCipher). POCO F7 and every modern
         // Android phone is arm64-v8a; dropping other ABIs cuts the APK roughly in half.
@@ -42,8 +29,6 @@ android {
             useSupportLibrary = true
         }
 
-        // Optional OAuth configuration reminder/metadata (never hardcoded secret)
-        buildConfigField("String", "GOOGLE_OAUTH_CLIENT_ID", "\"$configuredDriveClientId\"")
     }
 
     signingConfigs {
@@ -130,7 +115,6 @@ dependencies {
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.ui)
     implementation(libs.androidx.ui.graphics)
-    implementation(libs.androidx.ui.tooling.preview)
     implementation(libs.androidx.material3)
     implementation(libs.androidx.material.icons.extended)
     implementation(libs.androidx.navigation.compose)

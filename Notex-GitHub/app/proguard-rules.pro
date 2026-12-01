@@ -13,7 +13,7 @@
 
 # BouncyCastle
 -dontwarn org.bouncycastle.**
--keep class org.bouncycastle.crypto.** { *; }
+# Argon2 and HKDF are called directly. R8 follows those references.
 
 # Room entities + domain models (reflective construction)
 -keep class app.notex.vault.data.local.entity.** { *; }

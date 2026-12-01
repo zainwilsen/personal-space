@@ -46,7 +46,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -1366,20 +1365,22 @@ class BackupPackageManager @Inject constructor(
                     ?: throw CorruptedBackupException(
                         "Backup is missing attachment entry '${ref.relativeZipEntry}'."
                     )
-                val raw = zip.getInputStream(entry).use { it.readBytes() }
-                if (raw.size.toLong() != ref.encryptedSizeBytes ||
-                    VaultCryptoEngine.sha256Hex(raw) != ref.encryptedSha256Hex
+                val target = File(stagingDir, ref.attachmentId + ".psenc")
+                val sourceFile = if (sameVault) target else File(stagingDir, ref.attachmentId + ".psenc.source")
+                val checksum = MessageDigest.getInstance("SHA-256")
+                val size = zip.getInputStream(entry).use { input ->
+                    java.security.DigestInputStream(input, checksum).use { digestInput ->
+                        sourceFile.outputStream().buffered().use { output -> digestInput.copyTo(output) }
+                    }
+                }
+                if (size != ref.encryptedSizeBytes ||
+                    checksum.digest().joinToString("") { "%02x".format(it) } != ref.encryptedSha256Hex
                 ) {
                     throw CorruptedBackupException(
                         "Attachment '${ref.relativeZipEntry}' is corrupted (checksum mismatch)."
                     )
                 }
-                val sourceFile = File(stagingDir, ref.attachmentId + ".psenc.source")
-                sourceFile.writeBytes(raw)
-                val target = File(stagingDir, ref.attachmentId + ".psenc")
-                if (sameVault) {
-                    sourceFile.copyTo(target, overwrite = true)
-                } else {
+                if (!sameVault) {
                     val plaintextHash = snapshot.attachments
                         .firstOrNull { it.id == ref.attachmentId }
                         ?.plaintextSha256Hex
@@ -1391,8 +1392,8 @@ class BackupPackageManager @Inject constructor(
                         targetKey = destinationKey,
                         expectedSha256Hex = plaintextHash
                     )
+                    sourceFile.delete()
                 }
-                sourceFile.delete()
             }
         }
     }
@@ -1557,8 +1558,8 @@ class BackupPackageManager @Inject constructor(
         snapshot: VaultSnapshotPayload,
         manifest: BackupPackageManifest,
         /** P8: the package on disk, needed to hash the image plaintext it should have produced. */
-        backupFileForVerification: File? = null,
-        candidateSubKeys: DerivedVaultSubKeys? = null
+        backupFileForVerification: File,
+        candidateSubKeys: DerivedVaultSubKeys
     ): RestoreVerification {
         // P6 (decision 5): verify the ACTIVE and DELETED halves separately, so a deleted-note loss is
         // caught on its own instead of being absorbed by a single total. The printed summary carries
@@ -1657,8 +1658,8 @@ class BackupPackageManager @Inject constructor(
         // a note whose body was emptied from a note that is fine, or a bold span that vanished during
         // the copy. This compares the staged snapshot against the live database field by field and
         // each media file by hash, and reports the exact entity+field that differs.
-        val expectedImagePlaintext = computedExpectedImagePlaintext(backupFileForVerification, manifest, candidateSubKeys)
         val deep = runCatching {
+            val expectedImagePlaintext = computedExpectedImagePlaintext(backupFileForVerification, manifest, candidateSubKeys)
             DeepBackupVerifier(db, storageView(), imageView())
                 .verify(
                     json.encodeToString(VaultSnapshotPayload.serializer(), snapshot),
@@ -1692,32 +1693,23 @@ class BackupPackageManager @Inject constructor(
      * the picture must not.
      */
     private suspend fun computedExpectedImagePlaintext(
-        backupFile: File?,
+        backupFile: File,
         manifest: BackupPackageManifest,
-        subKeys: DerivedVaultSubKeys?
+        subKeys: DerivedVaultSubKeys
     ): Map<String, String> = withContext(Dispatchers.IO) {
-        if (backupFile == null || subKeys == null || manifest.inlineImages.isEmpty()) return@withContext emptyMap()
-        val out = HashMap<String, String>()
-        runCatching {
-            ZipFile(backupFile).use { zip ->
-                manifest.inlineImages.forEach { imageRef ->
-                    val entry = zip.getEntry(imageRef.relativeZipEntry) ?: return@forEach
-                    val raw = zip.getInputStream(entry).use { it.readBytes() }
-                    val cipherReference = inlineImageStore.cipherReference(imageRef.identifier)
-                    val plain = java.io.ByteArrayOutputStream()
-                    AttachmentChunkCipher.decryptStream(
-                        attachmentMasterKey = subKeys.attachmentMasterKey,
-                        attachmentId = cipherReference,
-                        input = raw.inputStream(),
-                        output = plain
-                    )
-                    out[imageRef.identifier] = DeepBackupVerifier.sha256(plain.toByteArray())
-                    plain.reset()
-                    raw.fill(0)
+        if (manifest.inlineImages.isEmpty()) return@withContext emptyMap()
+        ZipFile(backupFile).use { zip ->
+            manifest.inlineImages.associate { image ->
+                val entry = zip.getEntry(image.relativeZipEntry)
+                    ?: throw IOException("Missing backup image: ${image.identifier}")
+                val hash = zip.getInputStream(entry).use { input ->
+                    AttachmentChunkCipher.plaintextDigest(
+                        subKeys.attachmentMasterKey, inlineImageStore.cipherReference(image.identifier), input
+                    ).first
                 }
+                image.identifier to hash
             }
         }
-        out
     }
 
     /** P8: adapter so the verifier can read attachments through the real storage layer. */
@@ -1731,17 +1723,9 @@ class BackupPackageManager @Inject constructor(
             if (!file.exists()) return null
             val key = sessionManager.requireSubKeys().attachmentMasterKey.copyOf()
             try {
-                val sink = java.io.ByteArrayOutputStream()
-                val size = AttachmentChunkCipher.decryptStream(
-                    attachmentMasterKey = key,
-                    attachmentId = file.name.removeSuffix(".psenc"),
-                    input = java.io.FileInputStream(file).buffered(),
-                    output = sink
-                )
-                val md = MessageDigest.getInstance("SHA-256")
-                md.update(sink.toByteArray())
-                sink.reset()
-                md.digest().joinToString("") { "%02x".format(it) } to size
+                file.inputStream().buffered().use { input ->
+                    AttachmentChunkCipher.plaintextDigest(key, file.name.removeSuffix(".psenc"), input)
+                }
             } finally {
                 key.fill(0)
             }
@@ -1950,8 +1934,6 @@ class BackupPackageManager @Inject constructor(
         while (input.read(buf).also { read = it } != -1) {
             md.update(buf, 0, read)
         }
-        return ByteArrayOutputStream().let {
-            md.digest().joinToString("") { b -> "%02x".format(b) }
-        }
+        return md.digest().joinToString("") { b -> "%02x".format(b) }
     }
 }
