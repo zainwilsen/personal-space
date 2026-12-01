@@ -11,7 +11,7 @@ name: Build Release APK
 
 on:
   push:
-    branches: [main, master]
+    branches: [main, master, codex/notex-rebrand]
     paths-ignore:
       - '**.md'
       - 'verification/**'
@@ -214,10 +214,10 @@ jobs:
 
       # ---------------------------------------------------------------- release
       - name: Create GitHub Release
-        if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/heads/main') || startsWith(github.ref, 'refs/heads/master')
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v${{ github.run_number }}
+          tag_name: ${{ github.ref_name == 'codex/notex-rebrand' && 'notex-' || '' }}v${{ github.run_number }}
+          target_commitish: ${{ github.sha }}
           name: Notex ${{ github.run_number }}
           body: |
             Automated release build.
@@ -227,6 +227,6 @@ jobs:
             - Full unit test suite executed before the build
           files: Notex-GitHub/app/build/outputs/apk/release/Notex_v*-release.apk
           draft: false
-          prerelease: false
+          prerelease: ${{ github.ref_name == 'codex/notex-rebrand' }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
