@@ -82,20 +82,19 @@ class ScheduledDailyBackupWorker @AssistedInject constructor(
                 val fingerprint = backupManager.computeVaultFingerprint()
                 if (fingerprint == backupManager.lastVerifiedDriveBackupFingerprint() &&
                     remoteDataSource.listAppDataFiles(session.accessToken, BackupPackageManager.DRIVE_BACKUP_NAME)
-                        .any { it.name == BackupPackageManager.DRIVE_BACKUP_NAME }
+                        .any {
+                            it.name == BackupPackageManager.DRIVE_BACKUP_NAME &&
+                                it.id == backupManager.lastVerifiedDriveBackupId()
+                        }
                 ) {
                     return@withFullDriveBackupLock Result.success()
                 }
                 val created = backupManager.createFullBackupFile(
                     BackupKind.FULL_SCHEDULED, targetFile = target, recordHistoryInDb = false
                 )
-                backupManager.rememberVerifiedDriveBackupFingerprint(null)
-                val uploaded = remoteDataSource.uploadOrReplaceInAppData(
-                    accessToken = session.accessToken,
-                    remoteName = BackupPackageManager.DRIVE_BACKUP_NAME,
-                    localCiphertextFile = created.file
+                val uploaded = backupManager.publishVerifiedDriveBackup(
+                    remoteDataSource, session.accessToken, created
                 )
-                backupManager.verifyUploadedBackup(remoteDataSource, session.accessToken, uploaded, created)
                 dbHolder.getDatabase().backupDao().upsert(
                     BackupMetadataEntity(
                         backupId = created.backupId,
@@ -111,9 +110,7 @@ class ScheduledDailyBackupWorker @AssistedInject constructor(
                         createdAtMillis = timeProvider.nowMillis()
                     )
                 )
-                if (fingerprint == backupManager.computeVaultFingerprint()) {
-                    backupManager.rememberVerifiedDriveBackupFingerprint(fingerprint)
-                }
+                backupManager.rememberVerifiedDriveBackup(created.fingerprint, uploaded.id)
                 Result.success()
             }
         } catch (expired: DriveAuthExpiredException) {

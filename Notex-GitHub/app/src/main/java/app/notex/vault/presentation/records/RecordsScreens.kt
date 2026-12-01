@@ -368,19 +368,6 @@ class RecordsViewModel @Inject constructor(
         }
     }
 
-    /**
-     * P6: removes the image block from the note being edited and asks the repository to delete the
-     * file only if nothing else (another note, a recycle-bin note, an unsaved draft) still uses it.
-     * Silently unlinking here used to break every other note that shared the image identifier, e.g.
-     * the copy produced by duplicateRecord().
-     */
-    fun deleteInlineImage(imagePath: String, editingRecordId: String?) {
-        viewModelScope.launch {
-            runCatching { repository.deleteInlineImageIfUnreferenced(imagePath, editingRecordId) }
-                .onFailure { _errorMessage.value = it.message }
-        }
-    }
-
     fun deleteAttachment(attachmentId: String, onDone: (() -> Unit)? = null) {
         viewModelScope.launch {
             runCatching { repository.deleteAttachment(attachmentId) }
@@ -2313,9 +2300,7 @@ fun RecordEditorScreen(
                                 onDelete = {
                                     val idx = blocks.indexOfFirst { it.id == block.id }
                                     if (idx >= 0) {
-                                        val removedPath = block.imagePath
                                         blocks.removeAt(idx)
-                                        viewModel.deleteInlineImage(removedPath, existingRecordId)
                                     }
                                 },
                                 onSettings = { imageSettingsTargetId = block.id }
@@ -2699,7 +2684,6 @@ fun RecordEditorScreen(
                 onDelete = {
                     val idx = blocks.indexOfFirst { it.id == targetId }
                     if (idx >= 0) blocks.removeAt(idx)
-                    viewModel.deleteInlineImage(target.imagePath, existingRecordId)
                     imageSettingsTargetId = null
                 },
                 onDismiss = { imageSettingsTargetId = null }

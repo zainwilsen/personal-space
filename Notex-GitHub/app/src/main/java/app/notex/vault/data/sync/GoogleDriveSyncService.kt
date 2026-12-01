@@ -74,6 +74,7 @@ interface DriveRemoteDataSource {
         fileId: String,
         destinationFile: File
     )
+    suspend fun renameFile(accessToken: String, fileId: String, name: String)
     suspend fun deleteFile(accessToken: String, fileId: String)
     suspend fun uploadOrReplaceFile(
         accessToken: String,
@@ -595,6 +596,28 @@ class OkHttpDriveRemoteDataSource @Inject constructor() : DriveRemoteDataSource 
             )
         }
     }
+
+    override suspend fun renameFile(accessToken: String, fileId: String, name: String): Unit =
+        withContext(Dispatchers.IO) {
+            val url = "$baseApiUrl/drive/v3/files".toHttpUrl().newBuilder()
+                .addPathSegment(fileId)
+                .addQueryParameter("fields", "id,name")
+                .build()
+            val body = kotlinx.serialization.json.JsonObject(
+                mapOf("name" to kotlinx.serialization.json.JsonPrimitive(name))
+            ).toString()
+            val request = Request.Builder()
+                .url(url)
+                .header("Authorization", "Bearer $accessToken")
+                .patch(body.toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .build()
+            val result = json.parseToJsonElement(executeWithRetry(request)).jsonObject
+            if (result["id"]?.jsonPrimitive?.content != fileId ||
+                result["name"]?.jsonPrimitive?.content != name
+            ) {
+                throw IOException("Drive did not confirm the backup name.")
+            }
+        }
 
     override suspend fun deleteFile(accessToken: String, fileId: String): Unit = withContext(Dispatchers.IO) {
         val req = Request.Builder()

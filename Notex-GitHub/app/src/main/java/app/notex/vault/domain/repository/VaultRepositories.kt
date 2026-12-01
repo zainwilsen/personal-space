@@ -121,19 +121,6 @@ interface NotexRepository {
     suspend fun prepareEphemeralViewerFile(attachmentId: String): File
     suspend fun deleteAttachment(attachmentId: String)
 
-    /**
-     * P6: removes an inline image from the note being edited, reference-counted.
-     *
-     * The caller has already dropped the image block from its in-memory body; this decides whether
-     * the *file* may go. It may not while any other note, recycle-bin note or unsaved draft still
-     * references the same image identifier (e.g. a note created by duplicateRecord()).
-     *
-     * @param editingRecordId the note being edited (its current, still-saved body is ignored when
-     *   counting, because the user is in the middle of removing the reference)
-     * @return true when the file was removed, false when it was kept because other entities need it
-     */
-    suspend fun deleteInlineImageIfUnreferenced(imagePath: String, editingRecordId: String?): Boolean
-
     // Offline Global Search
     suspend fun searchVault(filters: SearchFilters): SearchResultsBundle
 

@@ -65,9 +65,6 @@ class RecycleBinAndMediaDeletionTest {
         listOf(RichNoteBlock.Text(text = text), RichNoteBlock.Image(imagePath = id))
     )
 
-    private fun imageFile(identifier: String) =
-        app.notex.vault.data.backup.InlineImageStore.normalizeImageReference(identifier)
-
     @Test
     fun `manual deletion removes the image of a recently deleted note`() = runBlocking {
         val rig = IsolatedVaultTestRig(ApplicationProvider.getApplicationContext(), "delete_recent_image")
@@ -312,45 +309,27 @@ class RecycleBinAndMediaDeletionTest {
         }
 
     @Test
-    fun `P6-D4b duplicate notes sharing an inline image keep the image when one note drops it`() =
-        runBlocking {
-            val rig = IsolatedVaultTestRig(ApplicationProvider.getApplicationContext(), "p6_d4b")
-            try {
-                rig.initializeAndUnlockVault(PASSWORD)
-                val db = rig.dbHolder.getDatabase()
-                val img = rig.inlineImageStore.importFromStream(byteArrayOf(6, 6, 6).inputStream(), "shared.png")
-                val original = rig.repository.saveRecord(null, "Original", withImage(img), null, null, emptyList())
-                val copy = rig.repository.duplicateRecord(original.id)
-                note("image = $img")
-                note("referencing notes = ${db.recordDao().getAllRecordsIncludingDeleted().count { it.description.contains(img) }}")
+    fun `duplicate notes keep a shared image until both records are permanently deleted`() = runBlocking {
+        val rig = IsolatedVaultTestRig(ApplicationProvider.getApplicationContext(), "p6_d4b")
+        try {
+            rig.initializeAndUnlockVault(PASSWORD)
+            val db = rig.dbHolder.getDatabase()
+            val image = rig.inlineImageStore.importFromStream(byteArrayOf(6, 6, 6).inputStream(), "shared.png")
+            val original = rig.repository.saveRecord(null, "Original", withImage(image), null, null, emptyList())
+            val copy = rig.repository.duplicateRecord(original.id)
 
-                // the user deletes the image from the ORIGINAL note in the editor
-                note("holders before delete = " +
-                    MediaReferenceIndex.imageHolders(db, imageFile(img)).map { it.ownerId to it.label })
-                note("editing record = ${original.id}, copy = ${copy.id}")
-                // imagePath FIRST (this was the test's own bug: passing a record id as the image path
-                // makes the reference set empty, which would have "proved" the wrong thing)
-                val removed = rig.repository.deleteInlineImageIfUnreferenced(img, original.id)
-                note("deleteInlineImageIfUnreferenced(editing=original) = $removed (false = file kept)")
-                note("file still on disk = ${rig.inlineImageStore.exists(img)}")
-                note("copy still references it = ${db.recordDao().getRecordById(copy.id)!!.description.contains(img)}")
-                assertFalse("the file must NOT be deleted while the copy still uses it", removed)
-                assertTrue("the image file must still exist", rig.inlineImageStore.exists(img))
-                assertTrue("the copy must still reference it",
-                    db.recordDao().getRecordById(copy.id)!!.description.contains(img))
+            rig.repository.softDeleteRecord(original.id)
+            rig.repository.permanentlyDeleteBatch(db.recordDao().getRecordById(original.id)!!.deletedBatchId!!)
+            assertTrue(rig.inlineImageStore.exists(image))
+            assertTrue(db.recordDao().getRecordById(copy.id)!!.description.contains(image))
 
-                // now delete it from the copy too -> the last reference is gone
-                val removed2 = rig.repository.deleteInlineImageIfUnreferenced(img, copy.id)
-                note("deleteInlineImageIfUnreferenced(editing=copy) = $removed2")
-                note("file exists after the last reference is dropped = ${rig.inlineImageStore.exists(img)}")
-                // the original note is still saved with the same body, so it still references it
-                note("original body still references the image = " +
-                    db.recordDao().getRecordById(original.id)!!.description.contains(img))
-                assertTrue("the original note still holds a reference, so the file must stay",
-                    rig.inlineImageStore.exists(img))
-                dump("p6_D4b_shared_inline_image")
-            } finally { rig.close() }
+            rig.repository.softDeleteRecord(copy.id)
+            rig.repository.permanentlyDeleteBatch(db.recordDao().getRecordById(copy.id)!!.deletedBatchId!!)
+            assertFalse(rig.inlineImageStore.exists(image))
+        } finally {
+            rig.close()
         }
+    }
 
     // ------------------------------------------------------------------ concurrent reference creation
 

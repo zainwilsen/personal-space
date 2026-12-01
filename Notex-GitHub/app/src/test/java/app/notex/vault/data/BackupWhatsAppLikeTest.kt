@@ -93,18 +93,63 @@ class BackupWhatsAppLikeTest {
         deviceA.initializeAndUnlockVault(password)
         deviceA.authManager.persistAccessToken("token-a")
         saveNote(deviceA, "Backup contents")
+        val previous = deviceA.repository.uploadManualBackupToDrive()
+        val previousBytes = cloud.appDataSnapshot(BackupPackageManager.DRIVE_BACKUP_NAME)!!.copyOf()
+        val verifiedFingerprint = deviceA.backupManager.lastVerifiedDriveBackupFingerprint()
+        saveNote(deviceA, "New content")
         cloud.corruptNextAppDataUpload = true
 
         val failure = runCatching { deviceA.repository.uploadManualBackupToDrive() }.exceptionOrNull()
 
         assertTrue(failure is java.io.IOException)
-        assertNull(deviceA.backupManager.lastVerifiedDriveBackupFingerprint())
+        assertEquals(verifiedFingerprint, deviceA.backupManager.lastVerifiedDriveBackupFingerprint())
+        assertEquals(previous.locationRef, deviceA.repository.listDriveBackups().single().fileId)
+        assertTrue(previousBytes.contentEquals(cloud.appDataSnapshot(BackupPackageManager.DRIVE_BACKUP_NAME)!!))
+        assertEquals(listOf(BackupPackageManager.DRIVE_BACKUP_NAME), cloud.appDataFileNames())
         assertTrue(deviceA.repository.uploadManualBackupToDrive().verified)
         assertEquals(
             deviceA.backupManager.computeVaultFingerprint(),
             deviceA.backupManager.lastVerifiedDriveBackupFingerprint()
         )
         assertNull(deviceA.backupManager.lastBackupFingerprint())
+    }
+
+    @Test
+    fun `a photo used only by version history is fingerprinted and restored from Drive`() = runBlocking {
+        val init = deviceA.initializeAndUnlockVault(password)
+        deviceB.joinExistingVaultEnvelope(init.bundle, password)
+        deviceA.authManager.persistAccessToken("token-a")
+        deviceB.authManager.persistAccessToken("token-b")
+        val identifier = importInlineImage(deviceA, byteArrayOf(7, 8, 9))
+        saveNoteWithImage(deviceA, "Edited photo", identifier)
+        val note = byTitle(deviceA, "Edited photo")!!
+        deviceA.repository.saveRecord(note.id, note.title, "Photo removed from current note", null, null, emptyList())
+        val version = deviceA.dbHolder.getDatabase().recordDao().getVersionsForRecord(note.id)
+            .single { identifier in it.description }
+        assertTrue(deviceA.inlineImageStore.exists(identifier))
+
+        val attachment = deviceA.repository.importAttachmentFromStream(
+            note.id, "attachment".toByteArray().inputStream(), "file.txt", "text/plain"
+        )
+        val imageFile = deviceA.inlineImageStore.encryptedFile(identifier)
+        val attachmentFile = deviceA.attachmentStorage.resolveEncryptedFile(attachment.encryptedRelativePath)
+        val fingerprint = deviceA.backupManager.computeVaultFingerprint()
+        for (file in listOf(imageFile, attachmentFile)) {
+            val bytes = file.readBytes()
+            try {
+                file.writeBytes(bytes.copyOf().also { it[it.lastIndex] = (it[it.lastIndex].toInt() xor 1).toByte() })
+                assertNotEquals(fingerprint, deviceA.backupManager.computeVaultFingerprint())
+            } finally {
+                file.writeBytes(bytes)
+            }
+        }
+
+        val backup = deviceA.repository.uploadManualBackupToDrive()
+        val restored = deviceB.repository.restoreFromDriveBackup(backup.locationRef)
+        assertTrue(restored.verified)
+        assertTrue(deviceB.inlineImageStore.exists(identifier))
+        val versionRestored = deviceB.repository.restoreRecordVersion(note.id, version.id)
+        assertTrue(identifier in versionRestored.description)
     }
 
     // 4. Disconnect and reconnect

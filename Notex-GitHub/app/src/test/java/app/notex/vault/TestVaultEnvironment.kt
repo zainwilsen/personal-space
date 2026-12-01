@@ -112,6 +112,11 @@ class FakeSharedDriveCloud : DriveRemoteDataSource {
         return RemoteDriveFile(id = id, name = remoteName, sizeBytes = bytes.size.toLong(), createdTime = "2026-11-16T09:00:00Z")
     }
 
+    override suspend fun renameFile(accessToken: String, fileId: String, name: String) {
+        val file = files.getValue(fileId)
+        files[fileId] = file.copy(name = name)
+    }
+
     override suspend fun listAppDataFiles(accessToken: String, namePrefix: String?): List<RemoteDriveFile> =
         files.values
             .filter { it.folderId == APP_DATA_FOLDER && (namePrefix.isNullOrBlank() || it.name.contains(namePrefix)) }

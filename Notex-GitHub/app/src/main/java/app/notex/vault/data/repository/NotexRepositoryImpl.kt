@@ -1935,35 +1935,6 @@ class NotexRepositoryImpl @Inject constructor(
         }
     }
 
-    /**
-     * P6 (decision 4): deletes an inline image file only when nothing else needs it.
-     *
-     * The editor removes the image block from the note body in memory; this is asked afterwards.
-     * Counting runs under the media write lock and looks at **every** record (active and in the
-     * recycle bin) and **every** draft. The note being edited is excluded from the count for the
-     * reference the user is removing, but a *different* reference from the same note still counts.
-     */
-    override suspend fun deleteInlineImageIfUnreferenced(
-        imagePath: String,
-        editingRecordId: String?
-    ): Boolean = withContext(Dispatchers.IO) {
-        val db = dbHolder.getDatabase()
-        val identifier = app.notex.vault.data.backup.InlineImageStore
-            .normalizeImageReference(imagePath)
-        if (identifier.isBlank()) return@withContext false
-        MediaReferenceIndex.withMediaLock {
-            val holders = MediaReferenceIndex.imageHolders(db, identifier)
-                .filterNot { editingRecordId != null && !it.isDraft && it.ownerId == editingRecordId }
-                .filterNot { editingRecordId != null && it.isDraft && it.ownerId == "EDIT_$editingRecordId" }
-            if (holders.isEmpty()) {
-                inlineImageStore.deleteImage(identifier)
-                true
-            } else {
-                false
-            }
-        }
-    }
-
     @kotlinx.serialization.Serializable
     private data class PendingMediaCleanup(val images: Set<String>, val attachments: Set<String>)
 
@@ -2165,7 +2136,6 @@ class NotexRepositoryImpl @Inject constructor(
         backupManager.withFullDriveBackupLock {
             val session = authManager.getValidSession()
                 ?: throw IllegalStateException("Google Drive is not connected. Connect Drive first in Settings.")
-            val fingerprint = backupManager.computeVaultFingerprint()
             val target = backupManager.newRestoreTempFile()
             try {
                 val created = backupManager.createFullBackupFile(
@@ -2173,13 +2143,9 @@ class NotexRepositoryImpl @Inject constructor(
                 )
                 val now = timeProvider.nowMillis()
                 try {
-                    backupManager.rememberVerifiedDriveBackupFingerprint(null)
-                    val uploaded = remoteDataSource.uploadOrReplaceInAppData(
-                        accessToken = session.accessToken,
-                        remoteName = DRIVE_BACKUP_NAME,
-                        localCiphertextFile = created.file
+                    val uploaded = backupManager.publishVerifiedDriveBackup(
+                        remoteDataSource, session.accessToken, created
                     )
-                    backupManager.verifyUploadedBackup(remoteDataSource, session.accessToken, uploaded, created)
                     val entity = BackupMetadataEntity(
                         backupId = created.backupId,
                         backupKind = BackupKind.FULL_MANUAL.name,
@@ -2194,9 +2160,7 @@ class NotexRepositoryImpl @Inject constructor(
                         createdAtMillis = now
                     )
                     dbHolder.getDatabase().backupDao().upsert(entity)
-                    if (fingerprint == backupManager.computeVaultFingerprint()) {
-                        backupManager.rememberVerifiedDriveBackupFingerprint(fingerprint)
-                    }
+                    backupManager.rememberVerifiedDriveBackup(created.fingerprint, uploaded.id)
                     toBackupDomain(entity)
                 } catch (cancelled: CancellationException) {
                     throw cancelled

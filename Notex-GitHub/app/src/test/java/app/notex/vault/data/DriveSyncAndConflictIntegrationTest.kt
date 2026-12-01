@@ -191,6 +191,22 @@ class DriveSyncAndConflictIntegrationTest {
     }
 
     @Test
+    fun `Drive backup promotion renames the verified file without uploading its bytes again`() = runBlocking {
+        MockWebServer().use { server ->
+            server.start()
+            val client = OkHttpDriveRemoteDataSource().apply {
+                baseApiUrl = server.url("").toString().trimEnd('/')
+            }
+            server.enqueue(MockResponse().setBody("""{"id":"candidate","name":"backup.psbackup"}"""))
+            client.renameFile("token", "candidate", "backup.psbackup")
+            val request = server.takeRequest()
+            assertEquals("PATCH", request.method)
+            assertEquals("/drive/v3/files/candidate", request.requestUrl!!.encodedPath)
+            assertEquals("""{"name":"backup.psbackup"}""", request.body.readUtf8())
+        }
+    }
+
+    @Test
     fun `appDataFolder upload creates once then PATCH replaces and never exposes a visible folder`() = runBlocking {
         val server = MockWebServer()
         server.start()

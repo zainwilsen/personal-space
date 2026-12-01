@@ -553,7 +553,9 @@ class SettingsViewModel @Inject constructor(
             _isBusy.value = true
             clearFeedback()
             val fingerprint = runCatching { backupPackageManager.computeVaultFingerprint() }.getOrNull()
-            if (fingerprint != null && fingerprint == backupPackageManager.lastBackupFingerprint()) {
+            if (fingerprint != null && fingerprint == backupPackageManager.lastBackupFingerprint() &&
+                backupPackageManager.singleLocalBackupFile.isFile
+            ) {
                 _isBusy.value = false
                 refreshLocalBackupInfo()
                 _message.value = "Already backup — koi naya change nahi hai."
@@ -581,15 +583,6 @@ class SettingsViewModel @Inject constructor(
             _isBusy.value = true
             clearFeedback()
             _cloudBackup.value = _cloudBackup.value.copy(status = BackupStatus.BACKING_UP)
-
-            val fingerprint = runCatching { backupPackageManager.computeVaultFingerprint() }.getOrNull()
-            if (fingerprint != null && fingerprint == backupPackageManager.lastBackupFingerprint()) {
-                _isBusy.value = false
-                _cloudBackup.value = _cloudBackup.value.copy(status = BackupStatus.UP_TO_DATE)
-                _message.value = "Already backed up — koi naya change nahi hai."
-                loadDriveBackups()
-                return@launch
-            }
 
             runCatching { repository.uploadManualBackupToDrive() }
                 .onSuccess {

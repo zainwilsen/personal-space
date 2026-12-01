@@ -66,15 +66,6 @@ object MediaReferenceIndex {
             .filter { File(it.encryptedRelativePath).name == fileName }
             .map { it.id }
 
-    /** One entity that still needs an inline image. */
-    data class ImageHolder(
-        /** record id, or the draft key for an unsaved draft */
-        val ownerId: String,
-        /** human readable, for the message shown to the user */
-        val label: String,
-        val isDraft: Boolean
-    )
-
     /**
      * Every inline-image identifier referenced by any record body **or draft body**, in any
      * deletion state. Drafts matter: the editor autosaves the in-progress body, which can reference
@@ -94,41 +85,6 @@ object MediaReferenceIndex {
             .filterIsInstance<RichNoteBlock.Image>()
             .map { InlineImageStore.normalizeImageReference(it.imagePath) }
             .filter { it.isNotBlank() }
-
-    /** All entities that still reference [identifier], with ids so the caller can exclude one. */
-    suspend fun imageHolders(db: NotexDatabase, identifier: String): List<ImageHolder> {
-        val holders = ArrayList<ImageHolder>()
-        fun references(rawBody: String): Boolean = runCatching {
-            RichNoteCodec.decodeBlocks(rawBody)
-                .filterIsInstance<RichNoteBlock.Image>()
-                .any { InlineImageStore.normalizeImageReference(it.imagePath) == identifier }
-        }.getOrDefault(false)
-
-        db.recordDao().getAllRecordsIncludingDeleted().forEach { record ->
-            if (references(record.description)) {
-                holders.add(
-                    ImageHolder(
-                        ownerId = record.id,
-                        label = if (record.isDeleted) "recycle-bin note \"${record.title}\""
-                        else "note \"${record.title}\"",
-                        isDraft = false
-                    )
-                )
-            }
-        }
-        db.recordDao().getAllDrafts().forEach { draft ->
-            if (references(draft.description)) {
-                holders.add(
-                    ImageHolder(
-                        ownerId = draft.draftKey,
-                        label = "unsaved draft \"${draft.title}\"",
-                        isDraft = true
-                    )
-                )
-            }
-        }
-        return holders
-    }
 
     /**
      * Draft keys that hold unsaved editor state for [recordId]. The editor uses the convention

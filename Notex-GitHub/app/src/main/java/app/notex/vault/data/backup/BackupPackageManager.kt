@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import androidx.room.withTransaction
+import app.notex.vault.data.attachment.MediaReferenceIndex
 import app.notex.vault.core.common.IdGenerator
 import app.notex.vault.core.common.TimeProvider
 import app.notex.vault.core.crypto.CryptoAuthException
@@ -267,7 +268,8 @@ data class CreatedBackupOutcome(
     val sha256Hex: String,
     val recordCount: Int,
     val attachmentCount: Int,
-    val inlineImageCount: Int = 0
+    val inlineImageCount: Int = 0,
+    val fingerprint: String
 )
 
 /**
@@ -425,24 +427,38 @@ class BackupPackageManager @Inject constructor(
         get() = context.getSharedPreferences("ps_backup_state", Context.MODE_PRIVATE)
 
     suspend fun computeVaultFingerprint(): String = withContext(Dispatchers.IO) {
-        val db = dbHolder.getDatabase()
+        MediaReferenceIndex.withMediaLock {
+            val snapshot = readSnapshot(dbHolder.getDatabase(), sessionManager.requireSubKeys().vaultId, 0)
+            snapshotFingerprint(
+                snapshot,
+                snapshot.attachments.map { sha256FileHex(attachmentStorage.resolveEncryptedFile(it.encryptedRelativePath)) },
+                referencedImages(snapshot).map { sha256FileHex(inlineImageStore.encryptedFile(it)) }
+            )
+        }
+    }
+
+    private fun referencedImages(snapshot: VaultSnapshotPayload): List<String> =
+        sequenceOf(
+            snapshot.records.asSequence().map { it.description },
+            snapshot.drafts.asSequence().map { it.description },
+            snapshot.versions.asSequence().map { it.description }
+        ).flatten().flatMap(MediaReferenceIndex::imageIdentifiers).distinct().sorted().toList()
+
+    private fun snapshotFingerprint(
+        snapshot: VaultSnapshotPayload,
+        attachmentHashes: List<String>,
+        imageHashes: List<String>
+    ): String {
         val digest = MessageDigest.getInstance("SHA-256")
-        fun feed(value: String) = digest.update(value.toByteArray(StandardCharsets.UTF_8))
-        db.recordDao().getAllRecordsIncludingDeleted().sortedBy { it.id }.forEach { record ->
-            feed(record.id + "|" + record.modifiedAt + "|" + record.isDeleted + "|" + record.currentVersionNumber)
-        }
-        db.folderDao().getAllFoldersIncludingDeleted().sortedBy { it.id }.forEach { folder ->
-            feed(folder.id + "|" + folder.modifiedAt + "|" + folder.isDeleted)
-        }
-        db.attachmentDao().getAllAttachmentsIncludingDeleted().sortedBy { it.id }.forEach { attachment ->
-            feed(attachment.id + "|" + attachment.modifiedAt + "|" + attachment.isDeleted)
-        }
-        db.recordDao().getAllDrafts().sortedBy { it.draftKey }.forEach { draft ->
-            feed(draft.draftKey + "|" + draft.updatedAt)
-        }
-        feed("v" + db.recordDao().getAllVersions().size)
-        feed("b" + db.recycleBinDao().getAllDeletedItems().size)
-        digest.digest().joinToString("") { byte -> "%02x".format(byte) }
+        val content = snapshot.copy(
+            exportedAtMillis = 0,
+            // Creating a local backup adds a timeline event without changing the vault content.
+            timelineEvents = snapshot.timelineEvents.filter { it.eventType != TimelineEventType.BACKUP_COMPLETED.name }
+        )
+        digest.update(json.encodeToString(content).toByteArray(StandardCharsets.UTF_8))
+        attachmentHashes.forEach { digest.update(it.toByteArray(StandardCharsets.UTF_8)) }
+        imageHashes.forEach { digest.update(it.toByteArray(StandardCharsets.UTF_8)) }
+        return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
     fun lastBackupFingerprint(): String? = backupStatePrefs.getString("fingerprint", null)
@@ -465,11 +481,51 @@ class BackupPackageManager @Inject constructor(
     fun lastVerifiedDriveBackupFingerprint(): String? =
         backupStatePrefs.getString("verified_drive_fingerprint", null)
 
-    fun rememberVerifiedDriveBackupFingerprint(fingerprint: String?) {
-        backupStatePrefs.edit().putString("verified_drive_fingerprint", fingerprint).apply()
+    fun lastVerifiedDriveBackupId(): String? =
+        backupStatePrefs.getString("verified_drive_file_id", null)
+
+    fun rememberVerifiedDriveBackup(fingerprint: String, fileId: String) {
+        backupStatePrefs.edit()
+            .putString("verified_drive_fingerprint", fingerprint)
+            .putString("verified_drive_file_id", fileId)
+            .apply()
     }
 
-    suspend fun verifyUploadedBackup(
+    suspend fun publishVerifiedDriveBackup(
+        remote: app.notex.vault.data.sync.DriveRemoteDataSource,
+        accessToken: String,
+        created: CreatedBackupOutcome
+    ): app.notex.vault.data.sync.RemoteDriveFile {
+        // Capture only the previous files so a concurrent upload from another device survives.
+        val previous = remote.listAppDataFiles(accessToken, DRIVE_BACKUP_NAME)
+            .filter { it.name == DRIVE_BACKUP_NAME }
+        val staged = remote.uploadOrReplaceInAppData(
+            accessToken, "notex-pending-${IdGenerator.newUuid()}.upload", created.file
+        )
+        try {
+            verifyUploadedBackup(remote, accessToken, staged, created)
+        } catch (failure: IOException) {
+            try {
+                remote.deleteFile(accessToken, staged.id)
+            } catch (cleanupFailure: IOException) {
+                failure.addSuppressed(cleanupFailure)
+            }
+            throw failure
+        }
+
+        // A lost response can mean the rename committed. Leave both copies in that case.
+        remote.renameFile(accessToken, staged.id, DRIVE_BACKUP_NAME)
+        for (file in previous) {
+            try {
+                remote.deleteFile(accessToken, file.id)
+            } catch (failure: IOException) {
+                android.util.Log.w("NotexBackup", "Could not remove a superseded Drive backup", failure)
+            }
+        }
+        return staged.copy(name = DRIVE_BACKUP_NAME)
+    }
+
+    private suspend fun verifyUploadedBackup(
         remote: app.notex.vault.data.sync.DriveRemoteDataSource,
         accessToken: String,
         uploaded: app.notex.vault.data.sync.RemoteDriveFile,
@@ -497,9 +553,78 @@ class BackupPackageManager @Inject constructor(
         targetFile: File? = null,
         recordHistoryInDb: Boolean = true
     ): CreatedBackupOutcome = withContext(Dispatchers.IO) {
-        app.notex.vault.data.attachment.MediaReferenceIndex.withMediaLock {
+        MediaReferenceIndex.withMediaLock {
             createFullBackupLocked(backupKind, targetFile, recordHistoryInDb)
         }
+    }
+
+    private suspend fun readSnapshot(
+        db: NotexDatabase,
+        vaultId: String,
+        now: Long
+    ): VaultSnapshotPayload = db.withTransaction {
+        val folders = db.folderDao().getAllFoldersIncludingDeleted()
+        val records = db.recordDao().getAllRecordsIncludingDeleted()
+        val versions = db.recordDao().getAllVersions()
+        val attachments = db.attachmentDao().getAllAttachmentsIncludingDeleted()
+        // INTENTIONAL: Reminders are device-local by design — never exported to backups or sync.
+        // Restore deliberately leaves the destination device's own reminders untouched.
+        val deletedBatches = db.recycleBinDao().getAllDeletedItems()
+        val timeline = db.timelineDao().getAllEvents()
+        val drafts = db.recordDao().getAllDrafts()
+
+        VaultSnapshotPayload(
+            vaultId = vaultId,
+            exportedAtMillis = now,
+            folders = folders.sortedBy { it.id }.map {
+                SerializableFolderSnapshot(
+                    it.id, it.name, it.parentFolderId, it.colorId, it.createdAt, it.modifiedAt,
+                    it.sortOrder, it.isDeleted, it.deletedAt, it.deletedBatchId, it.syncVersion, it.lastModifiedByDeviceId
+                )
+            },
+            records = records.sortedBy { it.id }.map {
+                SerializableRecordSnapshot(
+                    it.id, it.title, it.description, it.folderId, it.category, it.createdAt, it.modifiedAt,
+                    it.customFieldsJson, it.currentVersionNumber, it.currentVersionId, it.isDeleted,
+                    it.deletedAt, it.deletedBatchId, it.syncVersion, it.lastModifiedByDeviceId
+                )
+            },
+            versions = versions.sortedBy { it.id }.map {
+                SerializableVersionSnapshot(
+                    it.id, it.recordId, it.versionNumber, it.title, it.description, it.category,
+                    it.customFieldsJson, it.createdAt, it.createdByDeviceId, it.changeSummary
+                )
+            },
+            attachments = attachments.sortedBy { it.id }.map {
+                SerializableAttachmentSnapshot(
+                    it.id, it.recordId, it.originalFileName, it.mimeType, it.attachmentKind,
+                    it.plaintextSizeBytes, it.encryptedSizeBytes, it.encryptedRelativePath,
+                    it.plaintextSha256Hex, it.createdAt, it.modifiedAt, it.isDeleted, it.deletedAt,
+                    it.syncVersion, it.lastModifiedByDeviceId
+                )
+            },
+            reminders = emptyList(),
+            reminderOccurrences = emptyList(),
+            deletedBatches = deletedBatches.sortedBy { it.batchId }.map {
+                SerializableDeletedBatchSnapshot(
+                    it.batchId, it.rootEntityType, it.rootEntityId, it.displayTitle,
+                    it.parentFolderIdSnapshot, it.subfolderCount, it.recordCount,
+                    it.deletedAtMillis, it.expiresAtMillis
+                )
+            },
+            timelineEvents = timeline.sortedBy { it.id }.map {
+                SerializableTimelineSnapshot(
+                    it.id, it.eventType, it.entityType, it.entityId, it.displayTitle,
+                    it.accentColor, it.timestampMillis
+                )
+            },
+            drafts = drafts.sortedBy { it.draftKey }.map {
+                SerializableDraftSnapshot(
+                    it.draftKey, it.folderId, it.title, it.description,
+                    it.category, it.customFieldsJson, it.updatedAt
+                )
+            }
+        )
     }
 
     private suspend fun createFullBackupLocked(
@@ -518,83 +643,7 @@ class BackupPackageManager @Inject constructor(
         val now = timeProvider.nowMillis()
         val db = dbHolder.getDatabase()
 
-        val snapshotPayload = db.withTransaction {
-            val folders = db.folderDao().getAllFoldersIncludingDeleted()
-            val records = db.recordDao().getAllRecordsIncludingDeleted()
-            val versions = db.recordDao().getAllVersions()
-            val attachments = db.attachmentDao().getAllAttachmentsIncludingDeleted()
-            // INTENTIONAL: Reminders are device-local by design — never exported to backups or sync.
-            // Restore deliberately leaves the destination device's own reminders untouched.
-            val reminders = emptyList<app.notex.vault.data.local.entity.ReminderEntity>()
-            val occurrences = emptyList<app.notex.vault.data.local.entity.ReminderOccurrenceEntity>()
-            val deletedBatches = db.recycleBinDao().getAllDeletedItems()
-            val timeline = db.timelineDao().getAllEvents()
-            val drafts = db.recordDao().getAllDrafts()
-
-            VaultSnapshotPayload(
-            vaultId = subKeys.vaultId,
-            exportedAtMillis = now,
-            folders = folders.map {
-                SerializableFolderSnapshot(
-                    it.id, it.name, it.parentFolderId, it.colorId, it.createdAt, it.modifiedAt,
-                    it.sortOrder, it.isDeleted, it.deletedAt, it.deletedBatchId, it.syncVersion, it.lastModifiedByDeviceId
-                )
-            },
-            records = records.map {
-                SerializableRecordSnapshot(
-                    it.id, it.title, it.description, it.folderId, it.category, it.createdAt, it.modifiedAt,
-                    it.customFieldsJson, it.currentVersionNumber, it.currentVersionId, it.isDeleted,
-                    it.deletedAt, it.deletedBatchId, it.syncVersion, it.lastModifiedByDeviceId
-                )
-            },
-            versions = versions.map {
-                SerializableVersionSnapshot(
-                    it.id, it.recordId, it.versionNumber, it.title, it.description, it.category,
-                    it.customFieldsJson, it.createdAt, it.createdByDeviceId, it.changeSummary
-                )
-            },
-            attachments = attachments.map {
-                SerializableAttachmentSnapshot(
-                    it.id, it.recordId, it.originalFileName, it.mimeType, it.attachmentKind,
-                    it.plaintextSizeBytes, it.encryptedSizeBytes, it.encryptedRelativePath,
-                    it.plaintextSha256Hex, it.createdAt, it.modifiedAt, it.isDeleted, it.deletedAt,
-                    it.syncVersion, it.lastModifiedByDeviceId
-                )
-            },
-            reminders = reminders.map {
-                SerializableReminderSnapshot(
-                    it.id, it.title, it.notes, it.scheduledAtMillis, it.recurrenceType, it.priority,
-                    it.status, it.snoozedUntilMillis, it.linkedRecordId, it.createdAt, it.modifiedAt,
-                    it.isDeleted, it.syncVersion, it.lastModifiedByDeviceId
-                )
-            },
-            reminderOccurrences = occurrences.map {
-                SerializableOccurrenceSnapshot(
-                    it.id, it.reminderId, it.reminderTitle, it.occurrenceScheduledMillis,
-                    it.actualHandledMillis, it.outcome
-                )
-            },
-            deletedBatches = deletedBatches.map {
-                SerializableDeletedBatchSnapshot(
-                    it.batchId, it.rootEntityType, it.rootEntityId, it.displayTitle,
-                    it.parentFolderIdSnapshot, it.subfolderCount, it.recordCount,
-                    it.deletedAtMillis, it.expiresAtMillis
-                )
-            },
-            timelineEvents = timeline.map {
-                SerializableTimelineSnapshot(
-                    it.id, it.eventType, it.entityType, it.entityId, it.displayTitle,
-                    it.accentColor, it.timestampMillis
-                )
-            },
-            drafts = drafts.map {
-                SerializableDraftSnapshot(
-                    it.draftKey, it.folderId, it.title, it.description,
-                    it.category, it.customFieldsJson, it.updatedAt
-                )
-            }
-            )
-        }
+        val snapshotPayload = readSnapshot(db, subKeys.vaultId, now)
 
         val plainSnapshotBytes = json.encodeToString(snapshotPayload).toByteArray(StandardCharsets.UTF_8)
         val snapshotAad = snapshotAad(backupId, subKeys.vaultId)
@@ -631,17 +680,7 @@ class BackupPackageManager @Inject constructor(
         // P5 (requirement 1): deleted notes are backed up, so the images their bodies reference must
         // be backed up as well — otherwise restoring a recycle-bin note gives back a note whose
         // images are gone. `isDeleted` no longer filters the image set; drafts are already included.
-        val referencedImages = LinkedHashSet<String>()
-        snapshotPayload.records.forEach { record ->
-            RichNoteCodec.decodeBlocks(record.description)
-                .filterIsInstance<RichNoteBlock.Image>()
-                .forEach { block -> referencedImages.add(inlineImageStore.normalizeReference(block.imagePath)) }
-        }
-        snapshotPayload.drafts.forEach { draft ->
-            RichNoteCodec.decodeBlocks(draft.description)
-                .filterIsInstance<RichNoteBlock.Image>()
-                .forEach { block -> referencedImages.add(inlineImageStore.normalizeReference(block.imagePath)) }
-        }
+        val referencedImages = referencedImages(snapshotPayload)
         val inlineImageRefs = ArrayList<BackupInlineImageRef>()
         val missingImages = ArrayList<String>()
         for (identifier in referencedImages) {
@@ -750,9 +789,14 @@ class BackupPackageManager @Inject constructor(
                 tmpZip.delete()
                 throw IOException("Backup could not be written atomically to ${destFile.name}.")
             }
+            val fingerprint = snapshotFingerprint(
+                snapshotPayload,
+                attachmentRefs.map { it.encryptedSha256Hex },
+                inlineImageRefs.map { it.encryptedSha256Hex }
+            )
             if (targetFile == null) {
                 runCatching { publishToExternalStorage(destFile) }
-                runCatching { rememberBackupFingerprint(computeVaultFingerprint()) }
+                rememberBackupFingerprint(fingerprint)
             }
 
             val packageHash = sha256FileHex(destFile)
@@ -763,7 +807,8 @@ class BackupPackageManager @Inject constructor(
                 sha256Hex = packageHash,
                 recordCount = signedManifest.recordCount,
                 attachmentCount = signedManifest.attachmentCount,
-                inlineImageCount = signedManifest.inlineImageCount
+                inlineImageCount = signedManifest.inlineImageCount,
+                fingerprint = fingerprint
             )
 
             if (recordHistoryInDb) {
@@ -967,9 +1012,9 @@ class BackupPackageManager @Inject constructor(
             // delete path takes, and the restore-in-flight flag makes permanent deletion refuse
             // outright instead of waiting for a lock it would then act behind.
             val restoreToken = "restore_" + IdGenerator.newUuid()
-            app.notex.vault.data.attachment.MediaReferenceIndex.markRestoreInFlight(restoreToken)
+            MediaReferenceIndex.markRestoreInFlight(restoreToken)
             try {
-              app.notex.vault.data.attachment.MediaReferenceIndex.withMediaLock {
+              MediaReferenceIndex.withMediaLock {
                 journal.advance(RestorePhase.SWAPPING_ATTACHMENTS)
                 attachmentsDir.mkdirs()
                 stagingDir.listFiles()?.forEach { staged ->
@@ -1076,7 +1121,7 @@ class BackupPackageManager @Inject constructor(
                 previousDir.deleteRecursively()
                 throw failure
             } finally {
-                app.notex.vault.data.attachment.MediaReferenceIndex.clearRestoreInFlight(restoreToken)
+                MediaReferenceIndex.clearRestoreInFlight(restoreToken)
             }
         } finally {
             if (ownsCandidateKeys) candidateSubKeys.wipe()
