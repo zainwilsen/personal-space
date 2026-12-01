@@ -455,7 +455,7 @@ class ReminderNotificationHelper @Inject constructor(
 @AndroidEntryPoint
 class ReminderAlarmReceiver : BroadcastReceiver() {
     companion object {
-        const val ACTION_FIRE_REMINDER = "app.personalspace.vault.ACTION_FIRE_REMINDER"
+        const val ACTION_FIRE_REMINDER = "app.notex.ACTION_FIRE_REMINDER"
         const val EXTRA_REMINDER_ID = "extra_reminder_id"
         const val EXTRA_PRIORITY = "extra_priority"
         const val EXTRA_TITLE_FALLBACK = "extra_title_fallback"
@@ -503,8 +503,8 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
 @AndroidEntryPoint
 class ReminderActionReceiver : BroadcastReceiver() {
     companion object {
-        const val ACTION_COMPLETE = "app.personalspace.vault.ACTION_COMPLETE_REMINDER"
-        const val ACTION_SNOOZE = "app.personalspace.vault.ACTION_SNOOZE_REMINDER"
+        const val ACTION_COMPLETE = "app.notex.ACTION_COMPLETE_REMINDER"
+        const val ACTION_SNOOZE = "app.notex.ACTION_SNOOZE_REMINDER"
     }
 
     @Inject lateinit var sessionManager: VaultSessionManager

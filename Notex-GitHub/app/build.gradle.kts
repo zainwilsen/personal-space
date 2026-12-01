@@ -22,7 +22,7 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "app.personalspace.vault"
+        applicationId = "app.notex"
         minSdk = 28
         targetSdk = 35
         // Item 6: bumped for the P6–P9 backup/restore work plus the follow-up fixes

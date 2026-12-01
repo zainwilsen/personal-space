@@ -160,9 +160,9 @@ jobs:
           EXPECTED_NAME=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
 
           echo "APK      : $PKG $VNAME ($VCODE)"
-          echo "Expected : app.personalspace.vault $EXPECTED_NAME ($EXPECTED_CODE)"
+          echo "Expected : app.notex $EXPECTED_NAME ($EXPECTED_CODE)"
 
-          [ "$PKG" = "app.personalspace.vault" ] || { echo "::error::package name galat: $PKG"; exit 1; }
+          [ "$PKG" = "app.notex" ] || { echo "::error::package name galat: $PKG"; exit 1; }
           [ "$VCODE" = "$EXPECTED_CODE" ]       || { echo "::error::versionCode mismatch"; exit 1; }
           [ "$VNAME" = "$EXPECTED_NAME" ]       || { echo "::error::versionName mismatch"; exit 1; }
 
