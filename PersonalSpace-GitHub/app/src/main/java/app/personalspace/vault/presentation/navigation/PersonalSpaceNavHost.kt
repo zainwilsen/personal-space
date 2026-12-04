@@ -41,7 +41,6 @@ import app.personalspace.vault.presentation.settings.AboutScreen
 import app.personalspace.vault.presentation.settings.BackupSyncScreen
 import app.personalspace.vault.presentation.settings.RestoreBackupScreen
 import app.personalspace.vault.presentation.settings.GeneralSettingsScreen
-import app.personalspace.vault.presentation.settings.OrphanQuarantineScreen
 import app.personalspace.vault.presentation.settings.SettingsHomeScreen
 import app.personalspace.vault.presentation.settings.SettingsViewModel
 import app.personalspace.vault.presentation.timeline.RecycleBinScreen
@@ -328,12 +327,6 @@ fun PersonalSpaceNavHost(
         }
         composable(ScreenRoutes.SETTINGS_ABOUT) {
             AboutScreen(onBack = { navController.popBackStack() })
-        }
-        composable(ScreenRoutes.SETTINGS_QUARANTINE) {
-            OrphanQuarantineScreen(
-                viewModel = hiltViewModel(),
-                onBack = { navController.popBackStack() }
-            )
         }
     }
 }

@@ -81,18 +81,19 @@ object MediaReferenceIndex {
      * an image the note itself no longer references.
      */
     suspend fun referencedImageIdentifiers(db: PersonalSpaceDatabase): Set<String> {
-        val out = LinkedHashSet<String>()
-        fun collect(rawBody: String) {
-            runCatching {
-                RichNoteCodec.decodeBlocks(rawBody)
-                    .filterIsInstance<RichNoteBlock.Image>()
-                    .forEach { out.add(InlineImageStore.normalizeImageReference(it.imagePath)) }
-            }
-        }
-        db.recordDao().getAllRecordsIncludingDeleted().forEach { collect(it.description) }
-        db.recordDao().getAllDrafts().forEach { collect(it.description) }
-        return out
+        val dao = db.recordDao()
+        return sequenceOf(
+            dao.getAllRecordsIncludingDeleted().asSequence().map { it.description },
+            dao.getAllDrafts().asSequence().map { it.description },
+            dao.getAllVersions().asSequence().map { it.description }
+        ).flatten().flatMap(::imageIdentifiers).toSet()
     }
+
+    fun imageIdentifiers(body: String): Sequence<String> =
+        RichNoteCodec.decodeBlocks(body).asSequence()
+            .filterIsInstance<RichNoteBlock.Image>()
+            .map { InlineImageStore.normalizeImageReference(it.imagePath) }
+            .filter { it.isNotBlank() }
 
     /** All entities that still reference [identifier], with ids so the caller can exclude one. */
     suspend fun imageHolders(db: PersonalSpaceDatabase, identifier: String): List<ImageHolder> {

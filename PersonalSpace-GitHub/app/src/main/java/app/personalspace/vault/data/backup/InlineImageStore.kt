@@ -278,6 +278,11 @@ class InlineImageStore @Inject constructor(
         runCatching { File(renderCacheDir, identifier + ".img").delete() }
     }
 
+    fun deleteImageStrict(identifier: String) {
+        listOf(encryptedFile(identifier), legacyRawFile(identifier), File(renderCacheDir, "$identifier.img"))
+            .forEach { file -> java.nio.file.Files.deleteIfExists(file.toPath()) }
+    }
+
     fun purgeRenderCache() {
         renderCacheDir.listFiles()?.forEach { runCatching { it.delete() } }
     }
