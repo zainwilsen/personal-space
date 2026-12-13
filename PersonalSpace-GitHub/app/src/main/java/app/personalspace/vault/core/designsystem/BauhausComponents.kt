@@ -57,6 +57,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -74,6 +80,8 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+
+val LocalSharedBottomNavigation = staticCompositionLocalOf { false }
 
 enum class BottomNavTab(
     val route: String,
@@ -127,7 +135,7 @@ fun BauhausScreenScaffold(
             )
         },
         bottomBar = {
-            if (activeTab != null && onSelectTab != null) {
+            if (!LocalSharedBottomNavigation.current && activeTab != null && onSelectTab != null) {
                 BauhausBottomNavigationBar(
                     selectedTab = activeTab,
                     onSelectTab = onSelectTab
@@ -254,6 +262,13 @@ fun BauhausBottomNavigationBar(
             .testTag("bauhaus_bottom_nav")
     ) {
         HorizontalDivider(thickness = 1.dp, color = BauhausColors.Divider)
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val tabWidth = maxWidth / BottomNavTab.entries.size
+        val indicatorX by animateDpAsState(
+            targetValue = tabWidth * selectedTab.ordinal + (tabWidth - 22.dp) / 2,
+            animationSpec = tween(if (LocalReducedMotion.current) 0 else 220),
+            label = "bottomNavigationIndicator"
+        )
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -292,19 +307,18 @@ fun BauhausBottomNavigationBar(
                             modifier = Modifier.size(25.dp)
                         )
                         Spacer(modifier = Modifier.height(5.dp))
-                        // Crisp Bauhaus red underline bar beneath active icon matching Minimal Bauhaus.png
-                        Box(
-                            modifier = Modifier
-                                .width(22.dp)
-                                .height(3.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    if (isSelected) BauhausColors.Red else Color.Transparent
-                                )
+                        Spacer(Modifier.height(3.dp))
                         )
                     }
                 }
             }
+        }
+        Box(
+            Modifier.align(Alignment.CenterStart)
+                .offset(x = indicatorX, y = 15.dp)
+                .width(22.dp).height(3.dp)
+                .clip(CircleShape).background(BauhausColors.Red)
+        )
         }
     }
 }

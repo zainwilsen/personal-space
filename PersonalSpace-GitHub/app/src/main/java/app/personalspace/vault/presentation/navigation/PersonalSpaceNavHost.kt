@@ -4,6 +4,16 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
+import app.personalspace.vault.core.designsystem.BauhausBottomNavigationBar
+import app.personalspace.vault.core.designsystem.LocalSharedBottomNavigation
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -89,13 +99,58 @@ fun PersonalSpaceNavHost(
         }
     }
 
+    val currentEntry by navController.currentBackStackEntryAsState()
+    val activeTab = BottomNavTab.entries.firstOrNull { it.route == currentEntry?.destination?.route }
+    val sectionDuration = if (reducedMotion) 0 else 220
+    val detailDuration = if (reducedMotion) 0 else 300
+    fun tabIndex(route: String?) = BottomNavTab.entries.indexOfFirst { it.route == route }
+    fun sectionDirection(from: String?, to: String?): Int =
+        if (tabIndex(to) > tabIndex(from)) 1 else -1
+    fun isSectionSwitch(from: String?, to: String?) = tabIndex(from) >= 0 && tabIndex(to) >= 0
+    Column(Modifier.fillMaxSize()) {
+    CompositionLocalProvider(LocalSharedBottomNavigation provides true) {
     NavHost(
+        modifier = Modifier.weight(1f),
         navController = navController,
         startDestination = startDest,
-        enterTransition = { fadeIn(animationSpec = tween(navDuration)) },
-        exitTransition = { fadeOut(animationSpec = tween(navDuration)) },
-        popEnterTransition = { fadeIn(animationSpec = tween(navDuration)) },
-        popExitTransition = { fadeOut(animationSpec = tween(navDuration)) }
+        enterTransition = {
+            val from = initialState.destination.route
+            val to = targetState.destination.route
+            when {
+                reducedMotion -> fadeIn(tween(0))
+                isSectionSwitch(from, to) -> slideInHorizontally(tween(sectionDuration, easing = FastOutSlowInEasing)) { it * sectionDirection(from, to) }
+                to == ScreenRoutes.FOLDER_DETAILS -> fadeIn(tween(detailDuration)) + scaleIn(tween(detailDuration), initialScale = 0.96f)
+                to == ScreenRoutes.RECORD_DETAILS -> scaleIn(tween(detailDuration), initialScale = 0.85f) + fadeIn(tween(detailDuration))
+                else -> fadeIn(tween(navDuration))
+            }
+        },
+        exitTransition = {
+            val from = initialState.destination.route
+            val to = targetState.destination.route
+            when {
+                reducedMotion -> fadeOut(tween(0))
+                isSectionSwitch(from, to) -> slideOutHorizontally(tween(sectionDuration, easing = FastOutSlowInEasing)) { -it * sectionDirection(from, to) }
+                to == ScreenRoutes.FOLDER_DETAILS -> fadeOut(tween(detailDuration)) + scaleOut(tween(detailDuration), targetScale = 1.08f)
+                to == ScreenRoutes.RECORD_DETAILS -> fadeOut(tween(detailDuration))
+                else -> fadeOut(tween(navDuration))
+            }
+        },
+        popEnterTransition = {
+            when {
+                reducedMotion -> fadeIn(tween(0))
+                initialState.destination.route == ScreenRoutes.FOLDER_DETAILS -> fadeIn(tween(detailDuration)) + scaleIn(tween(detailDuration), initialScale = 1.08f)
+                initialState.destination.route == ScreenRoutes.RECORD_DETAILS -> fadeIn(tween(detailDuration))
+                else -> fadeIn(tween(navDuration))
+            }
+        },
+        popExitTransition = {
+            when {
+                reducedMotion -> fadeOut(tween(0))
+                initialState.destination.route == ScreenRoutes.FOLDER_DETAILS -> fadeOut(tween(detailDuration)) + scaleOut(tween(detailDuration), targetScale = 0.96f)
+                initialState.destination.route == ScreenRoutes.RECORD_DETAILS -> fadeOut(tween(detailDuration)) + scaleOut(tween(detailDuration), targetScale = 0.85f)
+                else -> fadeOut(tween(navDuration))
+            }
+        }
     ) {
         composable(ScreenRoutes.LAUNCH) {
             LaunchAnimationScreen(
@@ -113,15 +168,7 @@ fun PersonalSpaceNavHost(
             )
         }
 
-        composable(
-            route = ScreenRoutes.DASHBOARD,
-            enterTransition = {
-                fadeIn(tween(navDuration)) + scaleIn(
-                    initialScale = if (reducedMotion) 1f else 0.985f,
-                    animationSpec = tween(navDuration)
-                )
-            }
-        ) {
+        composable(ScreenRoutes.DASHBOARD) {
             val vm: DashboardViewModel = hiltViewModel()
             DashboardScreen(
                 viewModel = vm,
@@ -335,5 +382,10 @@ fun PersonalSpaceNavHost(
                 onBack = { navController.popBackStack() }
             )
         }
+    }
+    }
+    if (activeTab != null) {
+        BauhausBottomNavigationBar(selectedTab = activeTab, onSelectTab = ::selectBottomTab)
+    }
     }
 }
