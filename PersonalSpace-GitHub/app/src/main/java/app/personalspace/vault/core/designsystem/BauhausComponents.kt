@@ -263,9 +263,9 @@ fun BauhausBottomNavigationBar(
     ) {
         HorizontalDivider(thickness = 1.dp, color = BauhausColors.Divider)
         BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val tabWidth = maxWidth / BottomNavTab.entries.size
+        val tabWidth = maxWidth / BottomNavTab.entries.size.toFloat()
         val indicatorX by animateDpAsState(
-            targetValue = tabWidth * selectedTab.ordinal + (tabWidth - 22.dp) / 2,
+            targetValue = tabWidth * selectedTab.ordinal.toFloat() + (tabWidth - 22.dp) / 2f,
             animationSpec = tween(if (LocalReducedMotion.current) 0 else 220),
             label = "bottomNavigationIndicator"
         )
@@ -308,7 +308,6 @@ fun BauhausBottomNavigationBar(
                         )
                         Spacer(modifier = Modifier.height(5.dp))
                         Spacer(Modifier.height(3.dp))
-                        )
                     }
                 }
             }
