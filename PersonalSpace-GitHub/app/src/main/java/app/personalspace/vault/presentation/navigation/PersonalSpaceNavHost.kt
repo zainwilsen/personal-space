@@ -1,6 +1,18 @@
 package app.personalspace.vault.presentation.navigation
 
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.EnterExitState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.unit.dp
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -99,6 +111,7 @@ fun PersonalSpaceNavHost(
         }
     }
 
+    val noteOrigins = remember { NoteTransitionOrigins() }
     val currentEntry by navController.currentBackStackEntryAsState()
     val activeTab = BottomNavTab.entries.firstOrNull { it.route == currentEntry?.destination?.route }
     val sectionDuration = if (reducedMotion) 0 else 220
@@ -108,7 +121,7 @@ fun PersonalSpaceNavHost(
         if (tabIndex(to) > tabIndex(from)) 1 else -1
     fun isSectionSwitch(from: String?, to: String?) = tabIndex(from) >= 0 && tabIndex(to) >= 0
     Column(Modifier.fillMaxSize()) {
-    CompositionLocalProvider(LocalSharedBottomNavigation provides true) {
+    CompositionLocalProvider(LocalSharedBottomNavigation provides true, LocalNoteTransitionOrigins provides noteOrigins) {
     NavHost(
         modifier = Modifier.weight(1f),
         navController = navController,
@@ -120,7 +133,7 @@ fun PersonalSpaceNavHost(
                 reducedMotion -> fadeIn(tween(0))
                 isSectionSwitch(from, to) -> slideInHorizontally(tween(sectionDuration, easing = FastOutSlowInEasing)) { it * sectionDirection(from, to) }
                 to == ScreenRoutes.FOLDER_DETAILS -> fadeIn(tween(detailDuration)) + scaleIn(tween(detailDuration), initialScale = 0.96f)
-                to == ScreenRoutes.RECORD_DETAILS -> scaleIn(tween(detailDuration), initialScale = 0.85f) + fadeIn(tween(detailDuration))
+                to == ScreenRoutes.RECORD_DETAILS -> fadeIn(tween(detailDuration), initialAlpha = 1f)
                 else -> fadeIn(tween(navDuration))
             }
         },
@@ -131,7 +144,7 @@ fun PersonalSpaceNavHost(
                 reducedMotion -> fadeOut(tween(0))
                 isSectionSwitch(from, to) -> slideOutHorizontally(tween(sectionDuration, easing = FastOutSlowInEasing)) { -it * sectionDirection(from, to) }
                 to == ScreenRoutes.FOLDER_DETAILS -> fadeOut(tween(detailDuration)) + scaleOut(tween(detailDuration), targetScale = 1.08f)
-                to == ScreenRoutes.RECORD_DETAILS -> fadeOut(tween(detailDuration))
+                to == ScreenRoutes.RECORD_DETAILS -> fadeOut(tween(detailDuration), targetAlpha = 1f)
                 else -> fadeOut(tween(navDuration))
             }
         },
@@ -139,7 +152,7 @@ fun PersonalSpaceNavHost(
             when {
                 reducedMotion -> fadeIn(tween(0))
                 initialState.destination.route == ScreenRoutes.FOLDER_DETAILS -> fadeIn(tween(detailDuration)) + scaleIn(tween(detailDuration), initialScale = 1.08f)
-                initialState.destination.route == ScreenRoutes.RECORD_DETAILS -> fadeIn(tween(detailDuration))
+                initialState.destination.route == ScreenRoutes.RECORD_DETAILS -> fadeIn(tween(detailDuration), initialAlpha = 1f)
                 else -> fadeIn(tween(navDuration))
             }
         },
@@ -147,7 +160,7 @@ fun PersonalSpaceNavHost(
             when {
                 reducedMotion -> fadeOut(tween(0))
                 initialState.destination.route == ScreenRoutes.FOLDER_DETAILS -> fadeOut(tween(detailDuration)) + scaleOut(tween(detailDuration), targetScale = 0.96f)
-                initialState.destination.route == ScreenRoutes.RECORD_DETAILS -> fadeOut(tween(detailDuration)) + scaleOut(tween(detailDuration), targetScale = 0.85f)
+                initialState.destination.route == ScreenRoutes.RECORD_DETAILS -> fadeOut(tween(detailDuration), targetAlpha = 1f)
                 else -> fadeOut(tween(navDuration))
             }
         }
@@ -248,6 +261,30 @@ fun PersonalSpaceNavHost(
         ) { entry ->
             val recordId = entry.arguments?.getString("recordId").orEmpty()
             val vm: RecordsViewModel = hiltViewModel()
+            val origin = remember(entry) { noteOrigins.consume(recordId) }
+            var destination by remember { mutableStateOf<Rect?>(null) }
+            val progress by transition.animateFloat(
+                transitionSpec = { tween(detailDuration, easing = FastOutSlowInEasing) },
+                label = "noteContainerTransform"
+            ) { state -> if (state == EnterExitState.Visible) 1f else 0f }
+            Box(Modifier.fillMaxSize().onGloballyPositioned { destination = it.boundsInRoot() }) {
+                Box(Modifier.fillMaxSize().graphicsLayer {
+                    val source = origin
+                    val target = destination
+                    if (!reducedMotion && source != null && target != null &&
+                        target.width > 0f && target.height > 0f) {
+                        val remaining = 1f - progress
+                        transformOrigin = TransformOrigin(0f, 0f)
+                        scaleX = 1f + (source.width / target.width - 1f) * remaining
+                        scaleY = 1f + (source.height / target.height - 1f) * remaining
+                        translationX = (source.left - target.left) * remaining
+                        translationY = (source.top - target.top) * remaining
+                        shape = RoundedCornerShape(12.dp * remaining)
+                        clip = remaining > 0f
+                    } else if (!reducedMotion && source == null) {
+                        alpha = progress
+                    }
+                }) {
             RecordDetailScreen(
                 recordId = recordId,
                 viewModel = vm,
@@ -259,6 +296,8 @@ fun PersonalSpaceNavHost(
                 onAddLinkedReminder = {},
                 onOpenDuplicatedRecord = { navController.navigate(ScreenRoutes.recordDetails(it)) }
             )
+                }
+            }
         }
 
         composable(

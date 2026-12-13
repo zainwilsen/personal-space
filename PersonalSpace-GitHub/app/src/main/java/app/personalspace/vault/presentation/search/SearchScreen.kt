@@ -1,5 +1,7 @@
 package app.personalspace.vault.presentation.search
 
+import app.personalspace.vault.presentation.navigation.noteTransitionSource
+
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -310,6 +312,7 @@ fun SearchScreen(
                 items(bundle.records, key = { "sr_${it.id}" }) { rec ->
                     BauhausSurfaceCard(
                         elevated = true,
+                        modifier = Modifier.noteTransitionSource(rec.id),
                         onClick = { onOpenRecord(rec.id) }
                     ) {
                         Text(rec.title, style = MaterialTheme.typography.titleMedium)

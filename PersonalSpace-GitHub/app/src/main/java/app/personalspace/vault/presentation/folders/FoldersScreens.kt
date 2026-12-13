@@ -1,5 +1,7 @@
 package app.personalspace.vault.presentation.folders
 
+import app.personalspace.vault.presentation.navigation.noteTransitionSource
+
 import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -1564,6 +1566,7 @@ fun RecordRowWithSmartMenuCard(
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
+                .noteTransitionSource(record.id)
                 .defaultMinSize(minHeight = 82.dp)
                 .clip(shape)
                 .border(BorderStroke(borderWidth, borderColor), shape)

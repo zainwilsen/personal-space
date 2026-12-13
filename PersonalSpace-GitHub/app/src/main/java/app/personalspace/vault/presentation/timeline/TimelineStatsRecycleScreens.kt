@@ -1,5 +1,7 @@
 package app.personalspace.vault.presentation.timeline
 
+import app.personalspace.vault.presentation.navigation.noteTransitionSource
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
@@ -170,7 +172,7 @@ fun TimelineScreen(
 
                         BauhausSurfaceCard(
                             elevated = true,
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.weight(1f).noteTransitionSource(if (ev.entityType == "RECORD") ev.entityId else null),
                             onClick = {
                                 when (ev.entityType) {
                                     "RECORD" -> ev.entityId?.let(onOpenRecord)
