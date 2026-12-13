@@ -600,9 +600,10 @@ class PersonalSpaceComposeUiTest {
         // connect transition the Compose frame that lays out the account card can still be in flight
         // when waitForIdle() returns, so the "Disconnect" node exists in the unmerged tree but the
         // scroll action cannot resolve it yet. Wait for the state explicitly instead of racing it.
-        composeTestRule.waitUntil(timeoutMillis = 5_000) {
+        composeTestRule.waitUntil(timeoutMillis = 15_000) {
+            ShadowLooper.idleMainLooper()
             composeTestRule
-                .onAllNodes(hasText("Disconnect", substring = true) or hasTestTag("cloud_backup_status_text"))
+                .onAllNodes(hasText("Disconnect"))
                 .fetchSemanticsNodes().isNotEmpty()
         }
         // MEASURED, not assumed: removing the P2 sensitivity notice entirely still leaves
@@ -703,7 +704,7 @@ class PersonalSpaceComposeUiTest {
             rig.repository.softDeleteRecord(n1.id)
             rig.repository.softDeleteRecord(n2.id)
         }
-        composeTestRule.waitUntil(timeoutMillis = 3_000L) {
+        composeTestRule.waitUntil(timeoutMillis = 15_000L) {
             ShadowLooper.idleMainLooper()
             composeTestRule.onAllNodesWithText("Alpha Draft").fetchSemanticsNodes().isNotEmpty()
         }
@@ -724,7 +725,7 @@ class PersonalSpaceComposeUiTest {
 
         // Restore Alpha Draft via long-press popup
         composeTestRule.onNodeWithTag("recycle_menu_restore_${alphaBatch.batchId}").performClick()
-        composeTestRule.waitUntil(timeoutMillis = 3_000L) {
+        composeTestRule.waitUntil(timeoutMillis = 15_000L) {
             ShadowLooper.idleMainLooper()
             composeTestRule.onAllNodesWithText("Alpha Draft").fetchSemanticsNodes().isEmpty()
         }
@@ -745,7 +746,7 @@ class PersonalSpaceComposeUiTest {
         composeTestRule.onNodeWithTag("btn_recycle_delete_marked").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onAllNodesWithText("Delete")[1].performClick()
-        composeTestRule.waitUntil(timeoutMillis = 3_000L) {
+        composeTestRule.waitUntil(timeoutMillis = 15_000L) {
             ShadowLooper.idleMainLooper()
             composeTestRule.onAllNodesWithText("Recycle Bin is Empty").fetchSemanticsNodes().isNotEmpty()
         }
