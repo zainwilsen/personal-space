@@ -1,6 +1,16 @@
 package app.personalspace.vault.presentation.setup
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,8 +33,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.personalspace.vault.core.designsystem.BauhausColors
 import app.personalspace.vault.core.designsystem.BauhausDimens
-import app.personalspace.vault.core.designsystem.BauhausOutlinedButton
-import app.personalspace.vault.core.designsystem.BauhausPrimaryButton
 import app.personalspace.vault.core.designsystem.BauhausSurfaceCard
 import app.personalspace.vault.core.designsystem.PersonalSpaceLogo
 
@@ -44,29 +52,22 @@ fun InitialSetupScreen(
     ) {
         Column(
             modifier = Modifier
-                .align(Alignment.Center)
+                .align(Alignment.TopCenter)
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .padding(
                     horizontal = BauhausDimens.PageHorizontalPadding,
                     vertical = 24.dp
                 )
-                .padding(top = 36.dp),
+                .padding(top = 64.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
             PersonalSpaceLogo(
-                emblemSize = 112.dp,
+                emblemSize = 165.dp,
                 showWordmark = false
             )
 
-            Text(
-                text = "Personal Space",
-                style = MaterialTheme.typography.headlineMedium.copy(
-                    fontWeight = FontWeight.Bold
-                ),
-                color = BauhausColors.Black
-            )
 
             errorMessage?.let { message ->
                 BauhausSurfaceCard {
@@ -78,14 +79,16 @@ fun InitialSetupScreen(
                 }
             }
 
-            BauhausPrimaryButton(
+            SetupActionButton(
+                background = BauhausColors.Red,
                 text = "Create New",
                 onClick = onCreateNewSpace,
                 enabled = actionsEnabled && !isBusy,
                 modifier = Modifier.fillMaxWidth()
             )
 
-            BauhausOutlinedButton(
+            SetupActionButton(
+                background = BauhausColors.Black,
                 text = "Restore Existing",
                 onClick = onRestoreExistingSpace,
                 enabled = actionsEnabled && !isBusy,
@@ -98,6 +101,52 @@ fun InitialSetupScreen(
                     color = BauhausColors.Red,
                     strokeWidth = 2.dp
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SetupActionButton(
+    text: String,
+    background: Color,
+    onClick: () -> Unit,
+    enabled: Boolean,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .height(56.dp)
+            .alpha(if (enabled) 1f else 0.5f)
+            .clip(CircleShape)
+            .background(background)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 5.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier.weight(1f),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = text,
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = BauhausColors.Background
+            )
+        }
+        Box(
+            modifier = Modifier.size(46.dp).background(BauhausColors.Background, CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Canvas(Modifier.size(20.dp)) {
+                val y = size.height / 2
+                val end = size.width * 0.85f
+                val start = size.width * 0.15f
+                val wing = size.width * 0.28f
+                val stroke = 2.dp.toPx()
+                drawLine(background, Offset(start, y), Offset(end, y), stroke)
+                drawLine(background, Offset(end - wing, y - wing), Offset(end, y), stroke)
+                drawLine(background, Offset(end - wing, y + wing), Offset(end, y), stroke)
             }
         }
     }
