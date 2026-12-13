@@ -1,32 +1,3 @@
-<?xml version="1.0" encoding="utf-8"?>
-<vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="108dp"
-    android:height="108dp"
-    android:viewportWidth="108"
-    android:viewportHeight="108">
-    <!-- Bauhaus Personal Space Emblem within 66dp safe zone (21..87) -->
-    <!-- 1. Red Rectangular Shape (#E94528) -->
-    <path
-        android:fillColor="#E94528"
-        android:pathData="M28,30h18v44h-18z" />
-
-    <!-- 2. Blue Semicircular Shape (#25559A) facing right -->
-    <path
-        android:fillColor="#25559A"
-        android:pathData="M50,30 A22,22 0 0,1 50,74 Z" />
-
-    <!-- 3. Yellow Geometric Quarter-Circle Accent (#FEBD03) -->
-    <path
-        android:fillColor="#FEBD03"
-        android:pathData="M50,74 L74,74 A24,24 0 0,0 50,50 Z" />
-
-    <!-- 4. Thin Vertical Black Architectural Line (#101010) -->
-    <path
-        android:fillColor="#101010"
-        android:pathData="M48.8,24h2.4v60h-2.4z" />
-
-    <!-- 5. Black Circular Focal Element (#101010) -->
-    <path
-        android:fillColor="#101010"
-        android:pathData="M37,43 m-6.5,0 a6.5,6.5 0 1,0 13,0 a6.5,6.5 0 1,0 -13,0" />
-</vector>
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="160" android:viewportHeight="160"><group android:scaleX="0.85" android:scaleY="0.85" android:pivotX="80" android:pivotY="80"><group android:rotation="10" android:pivotX="80" android:pivotY="80"><path android:fillColor="#E94528" android:pathData="M49,31H114Q120,31 120,37V118Q120,124 114,124H49Q43,124 43,118V37Q43,31 49,31Z"/></group>
+<group android:rotation="-7" android:pivotX="80" android:pivotY="80"><path android:fillColor="#FDF6EC" android:strokeColor="#101010" android:strokeWidth="3" android:pathData="M40,33H105Q111,33 111,39V120Q111,126 105,126H40Q34,126 34,120V39Q34,33 40,33Z"/><path android:strokeColor="#101010" android:strokeWidth="4" android:strokeLineCap="round" android:pathData="M48,53H96M48,67H96M48,81H77"/></group>
+<path android:fillColor="#101010" android:strokeColor="#FDF6EC" android:strokeWidth="2" android:pathData="M70,111L76,95L116,63L125,74L85,106Z"/></group></vector>

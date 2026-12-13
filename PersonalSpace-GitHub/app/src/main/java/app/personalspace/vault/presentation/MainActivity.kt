@@ -1,5 +1,22 @@
 package app.personalspace.vault.presentation
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.unit.dp
+import app.personalspace.vault.R
+import kotlinx.coroutines.delay
 import android.graphics.Color
 import android.os.Bundle
 import android.view.WindowManager
@@ -116,6 +133,20 @@ class MainActivity : FragmentActivity() {
             }
 
             PersonalSpaceTheme(preferReducedMotion = settings.reducedMotion) {
+                var showSplash by remember { mutableStateOf(savedInstanceState == null && !gateState.blocksAccess && !settings.reducedMotion) }
+                val zoom = remember { Animatable(0.15f) }
+                val fade = remember { Animatable(1f) }
+                LaunchedEffect(showSplash, settings.reducedMotion) {
+                    if (settings.reducedMotion) {
+                        showSplash = false
+                    } else if (showSplash) {
+                        zoom.animateTo(1f, tween(500, easing = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)))
+                        delay(100)
+                        fade.animateTo(0f, tween(200))
+                        showSplash = false
+                    }
+                }
+                Box(Modifier.fillMaxSize()) {
                 when {
                     gateState.blocksAccess -> {
                         // An unresolved restore rollback is still a hard gate. The setup page must
@@ -224,6 +255,19 @@ class MainActivity : FragmentActivity() {
                             onRestoreExistingSpace = {}
                         )
                     }
+                }
+                if (showSplash) {
+                    Box(Modifier.fillMaxSize().graphicsLayer { alpha = fade.value }
+                        .background(androidx.compose.ui.graphics.Color(0xFFFDF6EC))
+                        .pointerInput(Unit) { awaitPointerEventScope { while (true) { awaitPointerEvent().changes.forEach { it.consume() } } } }, contentAlignment = Alignment.Center) {
+                        Image(painterResource(R.drawable.notex_paper_stack), "Notex",
+                            Modifier.size(155.dp).graphicsLayer {
+                                scaleX = zoom.value
+                                scaleY = zoom.value
+                                alpha = ((zoom.value - 0.15f) / 0.85f).coerceIn(0f, 1f)
+                            })
+                    }
+                }
                 }
             }
         }
