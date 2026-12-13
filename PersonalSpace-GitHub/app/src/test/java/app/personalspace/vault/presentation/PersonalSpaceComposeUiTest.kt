@@ -818,7 +818,7 @@ class PersonalSpaceComposeUiTest {
 
         composeTestRule.mainClock.advanceTimeBy(900L)
         assertFalse("Expected launch animation to still be playing smoothly at 900ms", finished)
-        composeTestRule.onNodeWithContentDescription("Personal Space Bauhaus emblem")
+        composeTestRule.onNodeWithContentDescription("Notex paper stack emblem")
             .assertIsDisplayed()
             .assertWidthIsAtLeast(240.dp)
 

@@ -21,7 +21,7 @@ class InitialSetupScreenTest {
     val composeTestRule = createComposeRule()
 
     @Test
-    fun firstLaunchShowsOnlyCenteredBrandAndTwoSetupActions() {
+    fun firstLaunchShowsLogoAndTwoSetupActions() {
         var createTapped = false
         var restoreTapped = false
 
@@ -37,8 +37,8 @@ class InitialSetupScreenTest {
             }
         }
 
-        composeTestRule.onNodeWithContentDescription("Personal Space Bauhaus emblem").assertIsDisplayed()
-        composeTestRule.onNodeWithText("Personal Space").assertIsDisplayed()
+        composeTestRule.onNodeWithContentDescription("Notex paper stack emblem").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Personal Space").assertDoesNotExist()
         composeTestRule.onNodeWithText("Create New").assertIsDisplayed()
         composeTestRule.onNodeWithText("Restore Existing").assertIsDisplayed()
 
