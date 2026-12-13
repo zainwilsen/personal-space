@@ -23,6 +23,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -114,6 +115,7 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -145,6 +147,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
@@ -157,6 +160,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -3796,20 +3800,31 @@ fun NoteReminderDialog(
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                 }
-                if (showTimePicker) {
-                    Box(
-                        modifier = Modifier.fillMaxWidth(),
-                        contentAlignment = Alignment.Center
+                // Material3 pickers have intrinsic minimum widths. Fit their local
+                // layout density to the actual dialog content width, not the screen.
+                BoxWithConstraints(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    val density = LocalDensity.current
+                    val scale = (maxWidth / 360.dp).coerceIn(0.01f, 1f)
+                    CompositionLocalProvider(
+                        LocalDensity provides Density(
+                            density = density.density * scale,
+                            fontScale = density.fontScale
+                        )
                     ) {
-                        TimePicker(state = timeState)
+                        if (showTimePicker) {
+                            TimePicker(state = timeState)
+                        } else {
+                            DatePicker(
+                                state = dateState,
+                                showModeToggle = false,
+                                title = null,
+                                headline = null
+                            )
+                        }
                     }
-                } else {
-                    DatePicker(
-                        state = dateState,
-                        showModeToggle = false,
-                        title = null,
-                        headline = null
-                    )
                 }
             }
         },
