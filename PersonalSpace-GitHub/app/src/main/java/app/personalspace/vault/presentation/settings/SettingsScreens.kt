@@ -74,6 +74,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -915,7 +918,7 @@ fun RestoreBackupScreen(
         }
     }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(driveConnected) {
         if (driveConnected) viewModel.loadDriveBackups()
     }
 
@@ -936,80 +939,71 @@ fun RestoreBackupScreen(
             err?.let { BauhausErrorBanner(message = it, onDismiss = viewModel::clearFeedback) }
             msg?.let { BauhausSurfaceCard { Text(it, color = BauhausColors.Blue) } }
 
-            BauhausSurfaceCard(elevated = true) {
-                Text("LOCAL", style = MaterialTheme.typography.titleMedium)
-                Spacer(modifier = Modifier.height(10.dp))
-                if (busy) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.Center
-                    ) { CircularProgressIndicator(color = BauhausColors.Red) }
-                } else {
-                    BauhausPrimaryButton(
-                        text = "Restore From Local Backup",
-                        onClick = { showConfirm = true },
-                        modifier = Modifier.fillMaxWidth()
-                    )
+            Text("LOCAL", style = MaterialTheme.typography.titleMedium)
+            RestoreActionButton(
+                text = "Restore From Local Backup",
+                onClick = { showConfirm = true },
+                enabled = !busy
+            )
+            RestoreActionButton(
+                text = "Choose Backup File",
+                onClick = { picker.launch(arrayOf("*/*")) },
+                enabled = !busy,
+                primary = false
+            )
+            HorizontalDivider(color = BauhausColors.Divider)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Google Drive", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                if (driveConnected) {
+                    Text("Connected", color = BauhausColors.SecondaryText, style = MaterialTheme.typography.labelMedium)
                 }
-                Spacer(modifier = Modifier.height(8.dp))
-                BauhausOutlinedButton(
-                    text = "Choose Backup File",
-                    onClick = { picker.launch(arrayOf("*/*")) },
+            }
+            if (driveConnected) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Latest backup", modifier = Modifier.weight(1f), color = BauhausColors.SecondaryText)
+                    TextButton(onClick = viewModel::loadDriveBackups, enabled = !busy && !isLoadingDriveBackups) {
+                        Text("Refresh", color = BauhausColors.Black)
+                    }
+                }
+                HorizontalDivider(color = BauhausColors.Divider)
+                val latest = driveBackups?.firstOrNull()
+                if (isLoadingDriveBackups) {
+                    CircularProgressIndicator(modifier = Modifier.size(24.dp).align(Alignment.CenterHorizontally), color = BauhausColors.Red)
+                } else if (latest != null) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Icon(Icons.Outlined.Backup, contentDescription = null, tint = BauhausColors.Red, modifier = Modifier.size(36.dp))
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(latest.fileName, style = MaterialTheme.typography.titleMedium)
+                            Text(if (latest.createdMillis > 0L) DateFormatters.formatDateTime(latest.createdMillis) else "Date unavailable", color = BauhausColors.SecondaryText, style = MaterialTheme.typography.bodySmall)
+                            Text(if (latest.sizeBytes > 0L) DateFormatters.formatBytes(latest.sizeBytes) else "Size unavailable", color = BauhausColors.SecondaryText, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                    RestoreActionButton(
+                        text = "Restore Backup",
+                        arrow = true,
+                        enabled = !busy,
+                        onClick = {
+                            pendingFileUri = null
+                            pendingDriveFileId = latest.fileId
+                            showConfirm = true
+                        }
+                    )
+                } else {
+                    Text(if (driveBackups == null) "Backup list unavailable. Refresh to try again." else "No Drive backup found.", color = BauhausColors.SecondaryText)
+                }
+            } else {
+                RestoreActionButton(
+                    text = "Connect Google Account",
                     enabled = !busy,
-                    modifier = Modifier.fillMaxWidth()
+                    onClick = {
+                        viewModel.connectDrive { pendingIntent ->
+                            consentLauncher.launch(IntentSenderRequest.Builder(pendingIntent).build())
+                        }
+                    }
                 )
             }
-
-            BauhausSurfaceCard {
-                Text("Google Drive", style = MaterialTheme.typography.titleMedium)
-                Spacer(modifier = Modifier.height(10.dp))
-                if (driveConnected) {
-                    if (isLoadingDriveBackups) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.Center
-                        ) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(20.dp),
-                                color = BauhausColors.Red,
-                                strokeWidth = 2.dp
-                            )
-                        }
-                        Spacer(modifier = Modifier.height(8.dp))
-                    }
-                    BauhausOutlinedButton(
-                        text = if (!driveBackups.isNullOrEmpty()) {
-                            "Choose Latest Drive Backup"
-                        } else {
-                            "Refresh Drive Backups"
-                        },
-                        onClick = {
-                            val latestId = driveBackups?.firstOrNull()?.fileId
-                            if (latestId != null) {
-                                pendingFileUri = null
-                                pendingDriveFileId = latestId
-                                showConfirm = true
-                            } else {
-                                viewModel.loadDriveBackups()
-                            }
-                        },
-                        enabled = !busy && !isLoadingDriveBackups,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                } else {
-                    BauhausPrimaryButton(
-                        text = "Connect Google Account",
-                        onClick = {
-                            viewModel.connectDrive { pendingIntent ->
-                                consentLauncher.launch(
-                                    IntentSenderRequest.Builder(pendingIntent).build()
-                                )
-                            }
-                        },
-                        enabled = !busy,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
+            if (busy) {
+                CircularProgressIndicator(modifier = Modifier.size(24.dp).align(Alignment.CenterHorizontally), color = BauhausColors.Red)
             }
         }
     }
@@ -1094,5 +1088,41 @@ private fun WarningNotice(tag: String, title: String, body: String) {
             style = MaterialTheme.typography.labelSmall,
             color = colors.SecondaryText
         )
+    }
+}
+
+
+@Composable
+private fun RestoreActionButton(
+    text: String,
+    onClick: () -> Unit,
+    enabled: Boolean,
+    primary: Boolean = true,
+    arrow: Boolean = false
+) {
+    val color = if (primary) BauhausColors.Red else BauhausColors.Black
+    Row(
+        modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 56.dp)
+            .alpha(if (enabled) 1f else 0.5f)
+            .clip(CircleShape).background(color)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .padding(horizontal = if (arrow) 5.dp else 16.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(text, modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
+            textAlign = TextAlign.Center, color = BauhausColors.Background,
+            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
+        if (arrow) {
+            Box(Modifier.size(46.dp).background(BauhausColors.Background, CircleShape), contentAlignment = Alignment.Center) {
+                Canvas(Modifier.size(20.dp)) {
+                    val y = size.height / 2
+                    val end = size.width * 0.85f
+                    val wing = size.width * 0.28f
+                    drawLine(color, Offset(size.width * 0.15f, y), Offset(end, y), 2.dp.toPx())
+                    drawLine(color, Offset(end - wing, y - wing), Offset(end, y), 2.dp.toPx())
+                    drawLine(color, Offset(end - wing, y + wing), Offset(end, y), 2.dp.toPx())
+                }
+            }
+        }
     }
 }
