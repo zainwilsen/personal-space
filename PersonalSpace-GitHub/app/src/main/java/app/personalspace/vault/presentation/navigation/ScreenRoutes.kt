@@ -24,7 +24,6 @@ object ScreenRoutes {
     const val SETTINGS_BACKUP_SYNC = "settings_backup_sync"
     const val SETTINGS_RESTORE_BACKUP = "settings_restore_backup"
     const val SETTINGS_ABOUT = "settings_about"
-    const val SETTINGS_QUARANTINE = "settings_quarantine"
 
     fun folderDetails(folderId: String): String = "folder_details/${Uri.encode(folderId)}"
     fun recordDetails(recordId: String): String = "record_details/${Uri.encode(recordId)}"

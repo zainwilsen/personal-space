@@ -37,8 +37,6 @@ import java.util.concurrent.atomic.AtomicInteger
  * Maps to the approved decisions:
  *   D1 standalone attachment batches (restore + permanent delete)
  *   D2 refuse deleting an attachment an unsaved draft still holds
- *   D3 quarantine design is NOT implemented here (proposal only) — but nothing in P6 deletes on a
- *      timer, and every deletion path here is reference-counted
  *   D4 reference-counted unlinking for attachments *and* inline images, safe against concurrent
  *      reference creation
  *   D5 active/deleted restore counts + summary
@@ -69,6 +67,87 @@ class RecycleBinAndMediaDeletionTest {
 
     private fun imageFile(identifier: String) =
         app.personalspace.vault.data.backup.InlineImageStore.normalizeImageReference(identifier)
+
+    @Test
+    fun `manual deletion removes the image of a recently deleted note`() = runBlocking {
+        val rig = IsolatedVaultTestRig(ApplicationProvider.getApplicationContext(), "delete_recent_image")
+        try {
+            rig.initializeAndUnlockVault(PASSWORD)
+            val db = rig.dbHolder.getDatabase()
+            val image = rig.inlineImageStore.importFromStream(byteArrayOf(1, 2, 3).inputStream(), "note.png")
+            val record = rig.repository.saveRecord(null, "Image note", withImage(image), null, null, emptyList())
+            rig.repository.softDeleteRecord(record.id)
+            val batchId = db.recycleBinDao().getAllDeletedItems().single().batchId
+            assertTrue(rig.inlineImageStore.exists(image))
+
+            rig.repository.permanentlyDeleteBatch(batchId)
+            rig.repository.permanentlyDeleteBatch(batchId)
+
+            assertNull(db.recordDao().getRecordById(record.id))
+            assertFalse(rig.inlineImageStore.exists(image))
+        } finally {
+            rig.close()
+        }
+    }
+
+    @Test
+    fun `expiry removes exclusive media and preserves a shared attachment`() = runBlocking {
+        val rig = IsolatedVaultTestRig(ApplicationProvider.getApplicationContext(), "expire_shared_media")
+        try {
+            rig.initializeAndUnlockVault(PASSWORD)
+            val db = rig.dbHolder.getDatabase()
+            val image = rig.inlineImageStore.importFromStream(byteArrayOf(1, 2, 3).inputStream(), "note.png")
+            val expired = rig.repository.saveRecord(null, "Expired", withImage(image), null, null, emptyList())
+            val active = rig.repository.saveRecord(null, "Active", "body", null, null, emptyList())
+            val attachment = rig.repository.importAttachmentFromStream(
+                expired.id, byteArrayOf(4, 5, 6).inputStream(), "shared.bin", "application/octet-stream"
+            )
+            val row = db.attachmentDao().getAttachmentById(attachment.id)!!
+            db.attachmentDao().upsert(row.copy(id = "shared-row", recordId = active.id))
+            rig.repository.softDeleteRecord(expired.id)
+            rig.clock.advanceBy(31L * 24 * 60 * 60 * 1000)
+
+            assertEquals(1, rig.repository.purgeExpiredRecycleBinItems().deleted)
+
+            assertNull(db.recordDao().getRecordById(expired.id))
+            assertFalse(rig.inlineImageStore.exists(image))
+            assertTrue(rig.attachmentStorage.resolveEncryptedFile(row.encryptedRelativePath).isFile)
+            assertNotNull(db.attachmentDao().getAttachmentById("shared-row"))
+        } finally {
+            rig.close()
+        }
+    }
+
+    @Test
+    fun `scheduled maintenance retries an image unlink after the batch was committed`() = runBlocking {
+        val rig = IsolatedVaultTestRig(ApplicationProvider.getApplicationContext(), "retry_committed_media")
+        try {
+            rig.initializeAndUnlockVault(PASSWORD)
+            val db = rig.dbHolder.getDatabase()
+            val image = rig.inlineImageStore.importFromStream(byteArrayOf(1, 2, 3).inputStream(), "note.png")
+            val record = rig.repository.saveRecord(null, "Image note", withImage(image), null, null, emptyList())
+            rig.repository.softDeleteRecord(record.id)
+            val batchId = db.recycleBinDao().getAllDeletedItems().single().batchId
+            val path = rig.inlineImageStore.encryptedFile(image)
+            val ciphertext = path.readBytes()
+            assertTrue(path.delete())
+            assertTrue(path.mkdir())
+            val blocker = File(path, "block")
+            blocker.writeText("block unlink")
+
+            assertNotNull(runCatching { rig.repository.permanentlyDeleteBatch(batchId) }.exceptionOrNull())
+            assertNull(db.recycleBinDao().getDeletedBatch(batchId))
+            assertTrue(blocker.delete())
+            assertTrue(path.delete())
+            path.writeBytes(ciphertext)
+
+            rig.repository.purgeExpiredRecycleBinItems()
+
+            assertFalse(path.exists())
+        } finally {
+            rig.close()
+        }
+    }
 
     // ------------------------------------------------------------------ D1: standalone attachment
 

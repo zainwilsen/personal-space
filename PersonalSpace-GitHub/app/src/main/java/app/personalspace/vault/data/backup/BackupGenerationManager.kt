@@ -1,5 +1,6 @@
 package app.personalspace.vault.data.backup
 
+import android.util.AtomicFile
 import app.personalspace.vault.core.common.IdGenerator
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -93,14 +94,53 @@ class BackupGenerationManager(
 
     // ------------------------------------------------------------------ index
 
-    fun readIndex(): GenerationIndex = runCatching {
-        if (indexFile.exists()) json.decodeFromString<GenerationIndex>(indexFile.readText())
-        else GenerationIndex()
-    }.getOrElse { GenerationIndex() }
+    @Synchronized
+    fun readIndex(): GenerationIndex = readStoredIndex() ?: GenerationIndex()
+
+    private fun readStoredIndex(): GenerationIndex? = try {
+        json.decodeFromString<GenerationIndex>(AtomicFile(indexFile).readFully().toString(Charsets.UTF_8))
+    } catch (_: java.io.FileNotFoundException) {
+        null
+    } catch (_: kotlinx.serialization.SerializationException) {
+        null
+    }
 
     private fun writeIndex(index: GenerationIndex) {
-        generationsDir.mkdirs()
-        indexFile.writeText(json.encodeToString(index.copy(updatedAtMillis = now())))
+        val file = AtomicFile(indexFile)
+        val stream = file.startWrite()
+        try {
+            stream.write(json.encodeToString(index.copy(updatedAtMillis = now())).toByteArray(Charsets.UTF_8))
+            stream.fd.sync()
+            file.finishWrite(stream)
+        } catch (failure: Exception) {
+            file.failWrite(stream)
+            throw failure
+        }
+    }
+
+    private fun recoverIndex(verifier: BackupVerifier): GenerationIndex {
+        val stored = readStoredIndex()
+        val index = stored ?: GenerationIndex()
+        val knownFiles = index.generations.map { it.fileName }.toSet()
+        var changed = false
+        for (file in generationsDir.listFiles().orEmpty()) {
+            val match = GENERATION_NAME.matchEntire(file.name) ?: continue
+            if (!file.isFile || file.name in knownFiles) continue
+            val (stamp, id) = match.destructured
+            if (index.generations.any { it.id == id } || index.rejected.any { it.id == id }) continue
+            val hash = sha256(file)
+            val failure = verifier.verify(file)
+            if (failure != null || hash != sha256(file)) continue
+            index.generations.add(
+                Generation(id, file.name, stamp.toLong(), file.length(), hash, now(), true, "RECOVERED")
+            )
+            changed = true
+        }
+        if (!changed) return index
+        val recovered = index.copy(latestGenerationId = index.generations
+            .filter { it.verified }.maxByOrNull { it.createdAtMillis }?.id)
+        writeIndex(recovered)
+        return recovered
     }
 
     /** Retained, verified generations, newest first. Corrupt/rejected ones are not included. */
@@ -120,6 +160,7 @@ class BackupGenerationManager(
      * Nothing is promoted on trust: the on-disk hash is recomputed, the verifier runs, and a
      * mismatch of either marks the candidate corrupt.
      */
+    @Synchronized
     fun promote(
         candidate: File,
         expectedSha256: String,
@@ -128,7 +169,7 @@ class BackupGenerationManager(
         note: String = ""
     ): PromotionResult {
         generationsDir.mkdirs()
-        val index = readIndex()
+        val index = recoverIndex(verifier)
         val actualHash = sha256(candidate)
         if (actualHash != expectedSha256) {
             return reject(candidate, index, kind, "hash mismatch: expected $expectedSha256, found $actualHash", note)
@@ -212,11 +253,13 @@ class BackupGenerationManager(
      *   * unacknowledged corrupt generations exist (they must be dealt with first, so a corrupt file
      *     cannot quietly consume a retention slot).
      */
+    @Synchronized
     fun trim(keep: Int = MIN_RETAINED): RotationResult {
         var index = readIndex()
         val verified = index.generations.filter { it.verified }.sortedByDescending { it.createdAtMillis }
         val blocked = when {
             keep < MIN_RETAINED -> "at least $MIN_RETAINED generations must be retained"
+            untrackedFiles().isNotEmpty() -> "unindexed backups must be verified before rotation"
             verified.isEmpty() -> "no verified generation exists; refusing to rotate"
             index.rejected.any { !it.note.contains("ACKNOWLEDGED") } ->
                 "corrupt generation(s) must be acknowledged before rotation"
@@ -243,6 +286,7 @@ class BackupGenerationManager(
     }
 
     /** Marks every currently rejected generation as acknowledged, unblocking rotation. */
+    @Synchronized
     fun acknowledgeRejected(): Int {
         var index = readIndex()
         val acknowledged = index.rejected.map {
@@ -260,8 +304,9 @@ class BackupGenerationManager(
      * verify; a generation that fails is marked unverified and moved to rejected/, so a later rotation
      * cannot count it.
      */
+    @Synchronized
     fun verifyAll(verifier: BackupVerifier): Map<String, String> {
-        val index = readIndex()
+        val index = recoverIndex(verifier)
         val failures = LinkedHashMap<String, String>()
         val stillRetained = ArrayList<Generation>()
         val newlyRejected = ArrayList<Generation>()
@@ -335,6 +380,7 @@ class BackupGenerationManager(
     companion object {
         /** The canonical file name stays exactly as it always was. */
         const val CANONICAL_NAME = "PersonalSpace_Backup.psbackup"
+        private val GENERATION_NAME = Regex("gen-([0-9]{1,17})-([a-fA-F0-9-]{36})[.]psbackup")
         const val MIN_RETAINED = 3
         const val GENERATIONS_DIR_NAME = "generations"
     }

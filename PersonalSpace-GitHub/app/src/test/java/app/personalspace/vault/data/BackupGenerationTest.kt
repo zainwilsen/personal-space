@@ -78,6 +78,21 @@ class BackupGenerationTest {
         out.file
     }
 
+    @Test
+    fun `verification recovers an intact generation after index corruption`() = runBlocking {
+        val id = promoteOrFail(makeBackup("recover.psbackup"), "recover")
+        val original = manager.retained().single()
+        manager.indexFile.writeText("{interrupted")
+        assertNotNull(manager.trim().blockedReason)
+
+        assertTrue(manager.verifyAll(realVerifier()).isEmpty())
+
+        val recovered = manager.latestKnownGood()!!
+        assertEquals(id, recovered.id)
+        assertEquals(original.sha256Hex, recovered.sha256Hex)
+        assertTrue(File(manager.generationsDir, recovered.fileName).isFile)
+    }
+
     // ---------------------------------------------------------------- 3 generations, each restorable
 
     @Test

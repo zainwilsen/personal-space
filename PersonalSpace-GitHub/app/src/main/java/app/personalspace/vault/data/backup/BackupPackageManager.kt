@@ -451,6 +451,41 @@ class BackupPackageManager @Inject constructor(
         backupStatePrefs.edit().putString("fingerprint", fingerprint).apply()
     }
 
+    private val fullDriveBackupLock = kotlinx.coroutines.sync.Mutex()
+
+    suspend fun <T> withFullDriveBackupLock(block: suspend () -> T): T {
+        fullDriveBackupLock.lock()
+        try {
+            return block()
+        } finally {
+            fullDriveBackupLock.unlock()
+        }
+    }
+
+    fun lastVerifiedDriveBackupFingerprint(): String? =
+        backupStatePrefs.getString("verified_drive_fingerprint", null)
+
+    fun rememberVerifiedDriveBackupFingerprint(fingerprint: String?) {
+        backupStatePrefs.edit().putString("verified_drive_fingerprint", fingerprint).apply()
+    }
+
+    suspend fun verifyUploadedBackup(
+        remote: app.personalspace.vault.data.sync.DriveRemoteDataSource,
+        accessToken: String,
+        uploaded: app.personalspace.vault.data.sync.RemoteDriveFile,
+        created: CreatedBackupOutcome
+    ) {
+        val downloaded = newRestoreTempFile()
+        try {
+            remote.downloadEncryptedFile(accessToken, uploaded.id, downloaded)
+            if (downloaded.length() != created.sizeBytes || sha256FileHex(downloaded) != created.sha256Hex) {
+                throw IOException("The downloaded Drive backup did not match the validated local archive.")
+            }
+        } finally {
+            downloaded.delete()
+        }
+    }
+
     fun newRestoreTempFile(): File =
         File(context.cacheDir, "drive_restore_" + IdGenerator.newUuid() + ".psbackup")
 
@@ -462,6 +497,16 @@ class BackupPackageManager @Inject constructor(
         targetFile: File? = null,
         recordHistoryInDb: Boolean = true
     ): CreatedBackupOutcome = withContext(Dispatchers.IO) {
+        app.personalspace.vault.data.attachment.MediaReferenceIndex.withMediaLock {
+            createFullBackupLocked(backupKind, targetFile, recordHistoryInDb)
+        }
+    }
+
+    private suspend fun createFullBackupLocked(
+        backupKind: BackupKind,
+        targetFile: File?,
+        recordHistoryInDb: Boolean
+    ): CreatedBackupOutcome {
         require(backupKind != BackupKind.PRE_RESTORE_SAFETY) {
             "PRE_RESTORE_SAFETY archives are no longer generated. Restore interruption protection uses a temporary rollback journal."
         }
@@ -658,7 +703,7 @@ class BackupPackageManager @Inject constructor(
             "${destFile.name}.${IdGenerator.newUuid()}.tmp"
         )
 
-        try {
+        return try {
             ZipOutputStream(FileOutputStream(tmpZip).buffered()).use { zos ->
                 // 1. manifest.json
                 zos.putNextEntry(ZipEntry("manifest.json"))
@@ -700,12 +745,11 @@ class BackupPackageManager @Inject constructor(
             }
 
             FileOutputStream(tmpZip, true).use { it.fd.sync() }
+            inspectAndValidatePackageStructure(tmpZip)
             if (!tmpZip.renameTo(destFile)) {
                 tmpZip.delete()
                 throw IOException("Backup could not be written atomically to ${destFile.name}.")
             }
-            inspectAndValidatePackageStructure(destFile)
-
             if (targetFile == null) {
                 runCatching { publishToExternalStorage(destFile) }
                 runCatching { rememberBackupFingerprint(computeVaultFingerprint()) }
