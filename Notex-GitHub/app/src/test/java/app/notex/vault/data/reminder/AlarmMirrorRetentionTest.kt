@@ -40,7 +40,7 @@ class AlarmMirrorRetentionTest {
         ZonedDateTime.of(year, month, day, 9, 5, 0, 0, istZone).toInstant().toEpochMilli()
 
     @Test
-    fun `Native Live Update alert is promoted and has a finite lifetime`() {
+    fun `Native Live Update alert requests promotion and has a finite lifetime`() {
         val now = clock.nowMillis()
         val pi = android.app.PendingIntent.getActivity(
             context, 123, android.content.Intent(context, app.notex.vault.presentation.MainActivity::class.java),

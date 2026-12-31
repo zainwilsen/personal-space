@@ -227,6 +227,7 @@ fun GeneralSettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
     }
 
     var notifEnabled by remember { mutableStateOf(checkNotificationsEnabled()) }
+    var islandTestResult by remember { mutableStateOf<String?>(null) }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -428,15 +429,23 @@ fun GeneralSettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
                     BauhausOutlinedButton(
                         text = "Test HyperIsland",
                         onClick = {
-                            val sent = ReminderNotificationHelper(context.applicationContext).previewNativeLiveAlert()
-                            if (!sent) {
-                                Toast.makeText(
-                                    context, "Allow Live updates in notification settings.", Toast.LENGTH_LONG
-                                ).show()
+                            ReminderNotificationHelper(context.applicationContext).previewNativeLiveAlert { result ->
+                                islandTestResult = result
                             }
                         },
                         modifier = Modifier.fillMaxWidth().testTag("btn_test_live_island")
                     )
+                    TextButton(onClick = {
+                        ReminderNotificationHelper(context.applicationContext).previewNativeLiveAlert(preferNative = true) { result ->
+                            islandTestResult = result
+                        }
+                    }) {
+                        Text("Test Android Live Update", color = BauhausColors.Blue)
+                    }
+                    islandTestResult?.let { result ->
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(result, style = MaterialTheme.typography.bodySmall, color = BauhausColors.SecondaryText)
+                    }
                     TextButton(onClick = { openAppNotificationSettings() }) {
                         Text("Live updates settings", color = BauhausColors.Blue)
                     }
