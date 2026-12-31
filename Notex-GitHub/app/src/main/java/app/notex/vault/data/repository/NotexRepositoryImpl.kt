@@ -1533,10 +1533,15 @@ class NotexRepositoryImpl @Inject constructor(
         scheduledAtMillis: Long,
         recurrence: RecurrenceType,
         priority: ReminderPriority,
-        linkedRecordId: String?
+        linkedRecordId: String?,
+        requireExactDelivery: Boolean
     ): Pair<ReminderItem, Boolean> = withContext(Dispatchers.IO) {
         val cleanTitle = title.trim()
         require(cleanTitle.isNotEmpty()) { "Reminder title cannot be empty." }
+        if (requireExactDelivery) {
+            require(reminderScheduler.hasNotificationPermission()) { "Notifications are required to set a reminder." }
+            require(reminderScheduler.canScheduleExactAlarms()) { "Allow Alarms & reminders to set an exact reminder." }
+        }
 
         val db = dbHolder.getDatabase()
         val (deviceId, _) = preferences.getOrCreateDeviceIdentity()
@@ -1579,14 +1584,28 @@ class NotexRepositoryImpl @Inject constructor(
             )
         }
 
-        db.reminderDao().upsert(entity)
-        val domainItem = getReminderById(entity.id)!!
-        // The user explicitly chose this date, so it becomes the new monthly recurrence anchor.
-        val exactGranted = reminderScheduler.scheduleReminder(
-            domainItem,
-            resetRecurrenceAnchor = true
-        )
-        domainItem to exactGranted
+        if (requireExactDelivery) {
+            // New user-created reminders must not survive an unsuccessful exact scheduling attempt.
+            // Keep the DB write in a transaction so a permission race cannot leave a phantom reminder.
+            try {
+                db.withTransaction {
+                    db.reminderDao().upsert(entity)
+                    val domainItem = getReminderById(entity.id)!!
+                    check(reminderScheduler.scheduleReminder(
+                        domainItem, resetRecurrenceAnchor = true, requireExactDelivery = true
+                    )) { "Could not set an exact reminder. Check notification and alarm permissions." }
+                    domainItem to true
+                }
+            } catch (error: Exception) {
+                if (existing == null) runCatching { reminderScheduler.cancelReminder(entity.id) }
+                throw error
+            }
+        } else {
+            db.reminderDao().upsert(entity)
+            val domainItem = getReminderById(entity.id)!!
+            val exactGranted = reminderScheduler.scheduleReminder(domainItem, resetRecurrenceAnchor = true)
+            domainItem to exactGranted
+        }
     }
 
     override suspend fun completeReminder(reminderId: String) = withContext(Dispatchers.IO) {

@@ -1,6 +1,9 @@
 package app.notex.vault.presentation.records
 
+import android.Manifest
 import android.content.ClipData
+import android.os.Build
+import android.provider.Settings
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -183,6 +186,7 @@ import app.notex.vault.core.designsystem.BauhausSurfaceCard
 import app.notex.vault.core.designsystem.BauhausTagChip
 import app.notex.vault.data.attachment.EncryptedAttachmentStorage
 import app.notex.vault.data.backup.InlineImageStore
+import app.notex.vault.data.reminder.ReminderDeliveryPermissions
 import app.notex.vault.domain.model.AttachmentItem
 import app.notex.vault.domain.model.AttachmentKind
 import app.notex.vault.domain.model.CustomField
@@ -366,7 +370,8 @@ class RecordsViewModel @Inject constructor(
                         scheduledAtMillis = triggerAtMillis,
                         recurrence = RecurrenceType.ONCE,
                         priority = ReminderPriority.MEDIUM,
-                        linkedRecordId = recordId
+                        linkedRecordId = recordId,
+                        requireExactDelivery = true
                     )
                 }
             }.onFailure { reportError(it.message ?: "Reminder set nahi ho paya.") }
@@ -464,6 +469,7 @@ fun AllRecordsScreen(
     var showBatchDeleteDialog by remember { mutableStateOf(false) }
 
     var recordToRenameTitle by remember { mutableStateOf<RecordItem?>(null) }
+    var recordForReminder by remember { mutableStateOf<RecordItem?>(null) }
     var recordToMove by remember { mutableStateOf<RecordItem?>(null) }
     var recordToDelete by remember { mutableStateOf<RecordItem?>(null) }
     var recordForPathInfo by remember { mutableStateOf<RecordItem?>(null) }
@@ -825,6 +831,7 @@ fun AllRecordsScreen(
                             onEditTitle = { recordToRenameTitle = rec },
                             onShowPath = { recordForPathInfo = rec },
                             onVersionHistory = { onOpenVersionHistory(rec.id) },
+                            onAddReminder = { recordForReminder = rec },
                             onMove = { recordToMove = rec },
                             onDuplicate = { viewModel.duplicateRecord(rec.id, onOpenDuplicatedRecord) },
                             onShare = {
@@ -845,6 +852,16 @@ fun AllRecordsScreen(
                 item { Spacer(modifier = Modifier.height(64.dp)) }
             }
         }
+    }
+
+    recordForReminder?.let { rec ->
+        NoteReminderDialog(
+            onDismiss = { recordForReminder = null },
+            onConfirm = { triggerAtMillis ->
+                viewModel.scheduleNoteReminder(rec.id, rec.title, triggerAtMillis)
+                recordForReminder = null
+            }
+        )
     }
 
     recordToRenameTitle?.let { renaming ->
@@ -3734,10 +3751,27 @@ fun NoteReminderDialog(
     onDismiss: () -> Unit,
     onConfirm: (Long) -> Unit
 ) {
+    val context = LocalContext.current
     val dateState = rememberDatePickerState()
     val timeState = rememberTimePickerState(is24Hour = true)
     var showTimePicker by remember { mutableStateOf(false) }
     var validationError by remember { mutableStateOf<String?>(null) }
+    var showNotificationSettings by remember { mutableStateOf(false) }
+    var showAlarmSettings by remember { mutableStateOf(false) }
+    val notificationLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted && ReminderDeliveryPermissions.canNotify(context)) {
+            validationError = null
+            showNotificationSettings = false
+        } else {
+            validationError = "Notifications are required to set a reminder."
+            showNotificationSettings = true
+        }
+    }
+    fun openSettings(intent: Intent) {
+        runCatching { context.startActivity(intent) }.onFailure {
+            validationError = "Open Notex's app settings to grant permission."
+        }
+    }
     val zone = ZoneId.systemDefault()
     val selectedMillis = dateState.selectedDateMillis ?: System.currentTimeMillis()
     // Material3 DatePickerState returns UTC midnight. Converting that instant directly with the
@@ -3806,6 +3840,28 @@ fun NoteReminderDialog(
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                     }
+                    if (showNotificationSettings) {
+                        TextButton(
+                            onClick = {
+                                openSettings(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                                    putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                })
+                            },
+                            modifier = Modifier.padding(horizontal = 12.dp)
+                        ) { Text("Enable notifications") }
+                    }
+                    if (showAlarmSettings) {
+                        TextButton(
+                            onClick = {
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                    openSettings(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
+                                        data = Uri.parse("package:${context.packageName}")
+                                    })
+                                }
+                            },
+                            modifier = Modifier.padding(horizontal = 12.dp)
+                        ) { Text("Allow exact alarms") }
+                    }
                     if (showTimePicker) {
                         Box(
                             modifier = Modifier.fitReminderPicker(minWidth = 320.dp),
@@ -3834,6 +3890,21 @@ fun NoteReminderDialog(
                     TextButton(onClick = onDismiss) { Text("Cancel", color = BauhausColors.Black) }
                     TextButton(
                         onClick = {
+                            showNotificationSettings = false
+                            showAlarmSettings = false
+                            if (!ReminderDeliveryPermissions.canNotify(context)) {
+                                validationError = "Notifications are required to set a reminder."
+                                showNotificationSettings = true
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                    !ReminderDeliveryPermissions.hasRuntimeNotificationPermission(context)
+                                ) notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                return@TextButton
+                            }
+                            if (!ReminderDeliveryPermissions.canScheduleExact(context)) {
+                                validationError = "Allow Alarms & reminders for on-time alerts."
+                                showAlarmSettings = true
+                                return@TextButton
+                            }
                             val triggerAt = selectedDate
                                 .atTime(timeState.hour, timeState.minute)
                                 .atZone(zone)

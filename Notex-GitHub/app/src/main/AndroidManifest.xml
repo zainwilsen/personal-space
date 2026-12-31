@@ -15,6 +15,11 @@
     <!-- Device-bound Biometric authentication -->
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
 
+    <!-- Detect the documented HyperOS focus-notification capability when available. -->
+    <queries>
+        <provider android:authorities="miui.statusbar.notification.public" />
+    </queries>
+
     <application
         android:name=".NotexApp"
         android:allowBackup="false"

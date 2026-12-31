@@ -56,6 +56,27 @@ class RepositoryAndDatabaseIntegrationTest {
     }
 
     @Test
+    fun `New exact reminder is rejected when notification permission is denied`() = runBlocking {
+        val application = ApplicationProvider.getApplicationContext<android.app.Application>()
+        org.robolectric.Shadows.shadowOf(application).denyPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+        val failure = runCatching {
+            rig.repository.saveReminder(
+                existingReminderId = null,
+                title = "Must not be saved",
+                notes = "",
+                scheduledAtMillis = System.currentTimeMillis() + 600_000L,
+                recurrence = RecurrenceType.ONCE,
+                priority = ReminderPriority.MEDIUM,
+                linkedRecordId = null,
+                requireExactDelivery = true
+            )
+        }.exceptionOrNull()
+        assertNotNull(failure)
+        assertTrue(failure?.message?.contains("Notifications are required") == true)
+        assertTrue(rig.repository.observeAllReminders().first().isEmpty())
+    }
+
+    @Test
     fun `freshly initialized vault emits genuine zero metrics on Dashboard and Statistics with zero dummy data`() = runBlocking {
         val dash = rig.repository.observeDashboardOverview().first()
         assertEquals(0, dash.totalRecords)

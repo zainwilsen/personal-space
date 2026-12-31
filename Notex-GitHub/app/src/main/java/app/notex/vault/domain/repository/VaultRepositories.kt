@@ -135,7 +135,8 @@ interface NotexRepository {
         scheduledAtMillis: Long,
         recurrence: RecurrenceType,
         priority: ReminderPriority,
-        linkedRecordId: String?
+        linkedRecordId: String?,
+        requireExactDelivery: Boolean = false
     ): Pair<ReminderItem, Boolean> // Reminder + whether exact alarm was granted
     suspend fun completeReminder(reminderId: String)
     suspend fun snoozeReminder(reminderId: String, snoozeMinutes: Int)

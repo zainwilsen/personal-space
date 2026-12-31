@@ -11,6 +11,11 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Bundle
+import android.net.Uri
+import android.provider.Settings
+import android.graphics.drawable.Icon
+import org.json.JSONObject
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -179,25 +184,9 @@ class AlarmReminderScheduler @Inject constructor(
     private val alarmManager: AlarmManager?
         get() = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
 
-    fun canScheduleExactAlarms(): Boolean {
-        val am = alarmManager ?: return false
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            am.canScheduleExactAlarms()
-        } else {
-            true
-        }
-    }
+    fun canScheduleExactAlarms(): Boolean = ReminderDeliveryPermissions.canScheduleExact(context)
 
-    fun hasNotificationPermission(): Boolean {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.POST_NOTIFICATIONS
-            ) == PackageManager.PERMISSION_GRANTED
-        } else {
-            NotificationManagerCompat.from(context).areNotificationsEnabled()
-        }
-    }
+    fun hasNotificationPermission(): Boolean = ReminderDeliveryPermissions.canNotify(context)
 
     /**
      * Schedules an alarm via AlarmManager. Uses exact alarms when permitted, and falls back
@@ -207,12 +196,14 @@ class AlarmReminderScheduler @Inject constructor(
     fun scheduleReminder(
         reminder: ReminderItem,
         /** Set when the user explicitly chooses a NEW schedule; preserves the monthly anchor otherwise. */
-        resetRecurrenceAnchor: Boolean = false
+        resetRecurrenceAnchor: Boolean = false,
+        requireExactDelivery: Boolean = false
     ): Boolean {
         if (reminder.status == ReminderStatus.COMPLETED || reminder.status == ReminderStatus.MISSED) {
             cancelReminder(reminder.id)
             return false
         }
+        if (requireExactDelivery && (!hasNotificationPermission() || !canScheduleExactAlarms())) return false
         val triggerAt = reminder.effectiveTriggerMillis
         val am = alarmManager ?: return false
         val pendingIntent = buildAlarmPendingIntent(
@@ -245,10 +236,12 @@ class AlarmReminderScheduler @Inject constructor(
                 am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pendingIntent)
                 exactScheduled = true
             } else {
+                if (requireExactDelivery) return false
                 am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pendingIntent)
             }
             scheduled = true
         } catch (_: SecurityException) {
+            if (requireExactDelivery) return false
             // Exact-alarm permission can be revoked without the app being restarted. The fallback
             // MUST still update the mirror or this reminder disappears after the next reboot.
             runCatching {
@@ -304,6 +297,7 @@ class AlarmReminderScheduler @Inject constructor(
     ): PendingIntent {
         val intent = Intent(context, ReminderAlarmReceiver::class.java).apply {
             action = ReminderAlarmReceiver.ACTION_FIRE_REMINDER
+            addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
             putExtra(ReminderAlarmReceiver.EXTRA_REMINDER_ID, reminderId)
             putExtra(ReminderAlarmReceiver.EXTRA_PRIORITY, priority)
             // Do not embed sensitive notes; title is only shown if vault is unlocked at fire time
@@ -349,6 +343,28 @@ class AlarmReminderScheduler @Inject constructor(
     }
 }
 
+/** Shared permission checks for the UI, scheduler and notification delivery. */
+object ReminderDeliveryPermissions {
+    fun hasRuntimeNotificationPermission(context: Context): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
+
+    fun canNotify(context: Context): Boolean {
+        if (!hasRuntimeNotificationPermission(context) ||
+            !NotificationManagerCompat.from(context).areNotificationsEnabled()
+        ) return false
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return false
+        val channel = manager.getNotificationChannel(ReminderNotificationHelper.CHANNEL_ID)
+        return channel == null || channel.importance != NotificationManager.IMPORTANCE_NONE
+    }
+
+    fun canScheduleExact(context: Context): Boolean {
+        val manager = context.getSystemService(AlarmManager::class.java) ?: return false
+        return Build.VERSION.SDK_INT < Build.VERSION_CODES.S || manager.canScheduleExactAlarms()
+    }
+}
+
 @Singleton
 class ReminderNotificationHelper @Inject constructor(
     @ApplicationContext private val context: Context
@@ -380,11 +396,7 @@ class ReminderNotificationHelper @Inject constructor(
         showCompleteAction: Boolean = true
     ) {
         ensureChannelCreated()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) {
-            return
-        }
+        if (!ReminderDeliveryPermissions.canNotify(context)) return
 
         val openAppIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -426,7 +438,11 @@ class ReminderNotificationHelper @Inject constructor(
         }
 
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_popup_reminder)
+            .setSmallIcon(R.drawable.ic_notex_notification)
+            .setColor(0xFFE94528.toInt())
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setDefaults(NotificationCompat.DEFAULT_ALL)
+            .setOnlyAlertOnce(true)
             .setContentTitle(displayTitle)
             .setContentText(subtitle)
             .setPriority(notifPriority)
@@ -444,7 +460,49 @@ class ReminderNotificationHelper @Inject constructor(
             }
             .build()
 
-        NotificationManagerCompat.from(context).notify(reminderId.hashCode(), notification)
+        // HyperOS 3's documented local notification extension. The system must
+        // support the protocol and grant this app Focus Notification permission.
+        // Use generic wording in vendor metadata; private note details stay in
+        // the regular notification and are never included in the island payload.
+        if (supportsHyperIsland()) {
+            runCatching {
+                val pics = Bundle().apply {
+                    putParcelable("miui.focus.pic_notex", Icon.createWithResource(context, R.mipmap.ic_launcher))
+                }
+                notification.extras.putBundle("miui.focus.pics", pics)
+                notification.extras.putString("miui.focus.param", hyperIslandPayload())
+            }
+        }
+        // Permission can change while the receiver is preparing the notification.
+        runCatching { NotificationManagerCompat.from(context).notify(reminderId.hashCode(), notification) }
+            .onFailure { Log.w("NotexReminders", "Could not post reminder notification", it) }
+    }
+
+    private fun supportsHyperIsland(): Boolean = runCatching {
+        if (Settings.System.getInt(context.contentResolver, "notification_focus_protocol", 0) < 3) {
+            return@runCatching false
+        }
+        val args = Bundle().apply { putString("package", context.packageName) }
+        context.contentResolver.call(
+            Uri.parse("content://miui.statusbar.notification.public"), "canShowFocus", null, args
+        )?.getBoolean("canShowFocus", false) == true
+    }.getOrDefault(false)
+
+    private fun hyperIslandPayload(): String {
+        val pic = JSONObject().put("type", 1).put("pic", "miui.focus.pic_notex")
+        val big = JSONObject().put("imageTextInfoLeft", JSONObject()
+            .put("type", 1).put("picInfo", pic)
+            .put("textInfo", JSONObject().put("title", "Reminder").put("content", "Notex")))
+        val island = JSONObject()
+            .put("islandProperty", 1).put("islandTimeout", 12)
+            .put("bigIslandArea", big).put("smallIslandArea", JSONObject().put("picInfo", pic))
+        return JSONObject().put("param_v2", JSONObject()
+            .put("protocol", 1).put("business", "reminder")
+            .put("islandFirstFloat", true).put("enableFloat", true)
+            .put("updatable", false).put("filterWhenNoPermission", false)
+            .put("param_island", island)
+            .put("baseInfo", JSONObject().put("type", 1).put("title", "Notex").put("content", "Reminder"))
+        ).toString()
     }
 
     fun dismissNotification(reminderId: String) {
@@ -478,7 +536,7 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
                         notificationHelper.postReminderNotification(
                             reminderId = reminderId,
                             displayTitle = entity.title,
-                            subtitle = "Scheduled reminder • Tap to view",
+                            subtitle = "Reminder",
                             priority = priority
                         )
                     }
@@ -488,7 +546,7 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
                     notificationHelper.postReminderNotification(
                         reminderId = reminderId,
                         displayTitle = "Notex Reminder",
-                        subtitle = context.getString(R.string.reminder_locked_complete_hint),
+                        subtitle = "Open Notex",
                         priority = priority,
                         showCompleteAction = false
                     )
@@ -544,7 +602,7 @@ class ReminderActionReceiver : BroadcastReceiver() {
                         notificationHelper.postReminderNotification(
                             reminderId = reminderId,
                             displayTitle = "Notex Reminder",
-                            subtitle = context.getString(R.string.reminder_locked_complete_hint),
+                            subtitle = "Open Notex",
                             priority = actionPriority,
                             showCompleteAction = false
                         )

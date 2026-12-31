@@ -1,6 +1,10 @@
 package app.notex.vault.presentation
 
 import android.graphics.Color
+import android.Manifest
+import android.os.Build
+import androidx.activity.result.contract.ActivityResultContracts
+import app.notex.vault.data.reminder.ReminderDeliveryPermissions
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.SystemBarStyle
@@ -49,6 +53,20 @@ class MainActivity : FragmentActivity() {
     @Inject lateinit var repository: NotexRepository
     @Inject lateinit var restoreRecovery: RestoreRecoveryCoordinator
     @Inject lateinit var initialSetupManager: InitialSetupManager
+
+    private var requestedNotificationsThisLaunch = false
+    private val notificationPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
+    override fun onPostResume() {
+        super.onPostResume()
+        if (!requestedNotificationsThisLaunch && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            requestedNotificationsThisLaunch = true
+            if (!ReminderDeliveryPermissions.hasRuntimeNotificationPermission(this)) {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(

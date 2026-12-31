@@ -383,6 +383,12 @@ class NotexComposeUiTest {
         composeTestRule.onNodeWithText("No Notes").assertDoesNotExist()
         composeTestRule.onNodeWithTag("note_snippet_${savedNote.id}", useUnmergedTree = true).assertDoesNotExist()
         composeTestRule.onNodeWithText("Core Idea • Clean modular layers with zero lock-in").assertDoesNotExist()
+        // A reminder is available without opening the note.
+        composeTestRule.onNodeWithTag("record_card_${savedNote.id}").performTouchInput { longClick() }
+        composeTestRule.onNodeWithTag("record_menu_reminder_${savedNote.id}").assertIsDisplayed().performClick()
+        composeTestRule.onNodeWithTag("reminder_calendar").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Cancel").performClick()
+        composeTestRule.onNodeWithTag("reminder_calendar").assertDoesNotExist()
     }
 
     @Test

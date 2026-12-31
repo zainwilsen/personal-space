@@ -106,9 +106,12 @@ import app.notex.vault.core.designsystem.BottomNavTab
 import app.notex.vault.core.designsystem.FolderAccentColor
 import app.notex.vault.domain.model.Folder
 import app.notex.vault.domain.model.RecordItem
+import app.notex.vault.domain.model.RecurrenceType
+import app.notex.vault.domain.model.ReminderPriority
 import app.notex.vault.domain.model.SortOption
 import app.notex.vault.domain.repository.NotexRepository
 import app.notex.vault.presentation.records.RichNoteCodec
+import app.notex.vault.presentation.records.NoteReminderDialog
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -179,6 +182,23 @@ class FoldersViewModel @Inject constructor(
 
     fun clearError() {
         _errorMessage.value = null
+    }
+
+    fun scheduleNoteReminder(recordId: String, title: String, triggerAtMillis: Long) {
+        viewModelScope.launch {
+            runCatching {
+                repository.saveReminder(
+                    existingReminderId = null,
+                    title = title.ifBlank { "Note reminder" },
+                    notes = "",
+                    scheduledAtMillis = triggerAtMillis,
+                    recurrence = RecurrenceType.ONCE,
+                    priority = ReminderPriority.MEDIUM,
+                    linkedRecordId = recordId,
+                    requireExactDelivery = true
+                )
+            }.onFailure { _errorMessage.value = it.message ?: "Could not set reminder." }
+        }
     }
 
     fun loadBreadcrumbs(folderId: String?) {
@@ -812,6 +832,7 @@ fun FolderDetailsScreen(
     var subfolderToDelete by remember { mutableStateOf<Folder?>(null) }
 
     var recordToRenameTitle by remember { mutableStateOf<RecordItem?>(null) }
+    var recordForReminder by remember { mutableStateOf<RecordItem?>(null) }
     var recordToMove by remember { mutableStateOf<RecordItem?>(null) }
     var recordToDelete by remember { mutableStateOf<RecordItem?>(null) }
     var recordForPathInfo by remember { mutableStateOf<RecordItem?>(null) }
@@ -1228,6 +1249,7 @@ fun FolderDetailsScreen(
                             onEditTitle = { recordToRenameTitle = rec },
                             onShowPath = { recordForPathInfo = rec },
                             onVersionHistory = { onOpenVersionHistory(rec.id) },
+                            onAddReminder = { recordForReminder = rec },
                             onMove = { recordToMove = rec },
                             onDuplicate = { viewModel.duplicateRecord(rec.id, onOpenDuplicatedRecord) },
                             onShare = {
@@ -1246,6 +1268,16 @@ fun FolderDetailsScreen(
                 }
             }
         }
+    }
+
+    recordForReminder?.let { rec ->
+        NoteReminderDialog(
+            onDismiss = { recordForReminder = null },
+            onConfirm = { triggerAtMillis ->
+                viewModel.scheduleNoteReminder(rec.id, rec.title, triggerAtMillis)
+                recordForReminder = null
+            }
+        )
     }
 
     recordToRenameTitle?.let { renaming ->

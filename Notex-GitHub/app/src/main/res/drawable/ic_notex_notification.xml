@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="64"
+    android:viewportHeight="64">
+    <!-- Monochrome alpha-mask adaptation of the existing Notex emblem, for Android status bars. -->
+    <path android:fillColor="#FFFFFFFF" android:fillType="evenOdd"
+        android:pathData="M8,10 H26 V54 H8 Z M17,17 A6,6 0 1,0 17,29 A6,6 0 1,0 17,17 Z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M29,4 H32 V60 H29 Z M35,10 A22,22 0 0,1 35,54 Z" />
+</vector>
