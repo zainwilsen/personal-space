@@ -11,8 +11,6 @@ import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.hasTestTag
-import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -645,14 +643,11 @@ class NotexComposeUiTest {
             viewModel.refreshCloudState()
         }
         composeTestRule.waitForIdle()
-        // P6 (measured flake, one occurrence in a full-suite run, never in isolation): right after the
-        // connect transition the Compose frame that lays out the account card can still be in flight
-        // when waitForIdle() returns, so the "Disconnect" node exists in the unmerged tree but the
-        // scroll action cannot resolve it yet. Wait for the state explicitly instead of racing it.
-        composeTestRule.waitUntil(timeoutMillis = 5_000) {
-            composeTestRule
-                .onAllNodes(hasText("Disconnect", substring = true) or hasTestTag("cloud_backup_status_text"))
-                .fetchSemanticsNodes().isNotEmpty()
+        // Wait for the actual connected-state action, not the status label
+        // that also exists while disconnected. Use the same merged semantics
+        // matcher as the subsequent scroll/click assertions.
+        composeTestRule.waitUntil(timeoutMillis = 10_000) {
+            composeTestRule.onAllNodesWithText("Disconnect").fetchSemanticsNodes().size == 1
         }
         // MEASURED, not assumed: removing the P2 sensitivity notice entirely still leaves
         // "Disconnect" below the fold on this viewport, so this off-screen behaviour is PRE-EXISTING
@@ -665,8 +660,10 @@ class NotexComposeUiTest {
 
         // Disconnect -> back to Not Connected
         composeTestRule.onNodeWithText("Disconnect").performScrollTo().performClick()
-        composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithText("Connect Google Account").assertIsDisplayed()
+        composeTestRule.waitUntil(timeoutMillis = 10_000) {
+            composeTestRule.onAllNodesWithText("Connect Google Account").fetchSemanticsNodes().size == 1
+        }
+        composeTestRule.onNodeWithText("Connect Google Account").performScrollTo().assertIsDisplayed()
     }
 
     @Test
