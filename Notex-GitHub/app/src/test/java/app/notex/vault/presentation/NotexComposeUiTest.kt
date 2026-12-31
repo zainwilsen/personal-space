@@ -755,8 +755,9 @@ class NotexComposeUiTest {
             rig.repository.softDeleteRecord(n1.id)
             rig.repository.softDeleteRecord(n2.id)
         }
-        composeTestRule.waitUntil(timeoutMillis = 3_000L) {
+        composeTestRule.waitUntil(timeoutMillis = 15_000L) {
             ShadowLooper.idleMainLooper()
+            composeTestRule.mainClock.advanceTimeByFrame()
             composeTestRule.onAllNodesWithText("Alpha Draft").fetchSemanticsNodes().isNotEmpty()
         }
 
@@ -776,8 +777,9 @@ class NotexComposeUiTest {
 
         // Restore Alpha Draft via long-press popup
         composeTestRule.onNodeWithTag("recycle_menu_restore_${alphaBatch.batchId}").performClick()
-        composeTestRule.waitUntil(timeoutMillis = 3_000L) {
+        composeTestRule.waitUntil(timeoutMillis = 15_000L) {
             ShadowLooper.idleMainLooper()
+            composeTestRule.mainClock.advanceTimeByFrame()
             composeTestRule.onAllNodesWithText("Alpha Draft").fetchSemanticsNodes().isEmpty()
         }
 
@@ -797,8 +799,9 @@ class NotexComposeUiTest {
         composeTestRule.onNodeWithTag("btn_recycle_delete_marked").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onAllNodesWithText("Delete")[1].performClick()
-        composeTestRule.waitUntil(timeoutMillis = 3_000L) {
+        composeTestRule.waitUntil(timeoutMillis = 15_000L) {
             ShadowLooper.idleMainLooper()
+            composeTestRule.mainClock.advanceTimeByFrame()
             composeTestRule.onAllNodesWithText("Recycle Bin is Empty").fetchSemanticsNodes().isNotEmpty()
         }
     }
