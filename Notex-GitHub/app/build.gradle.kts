@@ -85,6 +85,11 @@ android {
             all {
                 it.maxHeapSize = "1024m"
                 it.systemProperty("robolectric.logging.enabled", "false")
+                // Robolectric downloads its Android SDK independently of Gradle.
+                // Use Maven Central's canonical Gradle endpoint rather than repo1,
+                // which rate-limited the test runner with HTTP 429.
+                it.systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
+                it.testLogging.exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
             }
         }
     }
