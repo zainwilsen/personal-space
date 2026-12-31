@@ -371,6 +371,13 @@ class ReminderNotificationHelper @Inject constructor(
 ) {
     companion object {
         const val CHANNEL_ID = "personal_space_reminders_v1"
+        const val LIVE_CHANNEL_ID = "notex_live_reminder_v1"
+        const val LIVE_ALERT_MILLIS = 12_000L
+        private const val LIVE_TAG = "notex_live_reminder"
+        private const val ANDROID_16 = 36
+        // Public Android notification extras; keeping compileSdk 35 avoids an unrelated SDK/AGP migration.
+        private const val EXTRA_PROMOTED = "android.requestPromotedOngoing"
+        private const val EXTRA_SHORT_TEXT = "android.shortCriticalText"
     }
 
     fun ensureChannelCreated() {
@@ -385,6 +392,18 @@ class ReminderNotificationHelper @Inject constructor(
             enableVibration(true)
         }
         manager.createNotificationChannel(channel)
+        if (Build.VERSION.SDK_INT >= ANDROID_16) {
+            manager.createNotificationChannel(
+                NotificationChannel(LIVE_CHANNEL_ID, "Live reminder alerts", NotificationManager.IMPORTANCE_DEFAULT)
+                    .apply {
+                        description = "Brief, silent reminder display in the system Live Updates surface."
+                        setSound(null, null)
+                        enableVibration(false)
+                        setShowBadge(false)
+                        lockscreenVisibility = NotificationCompat.VISIBILITY_PRIVATE
+                    }
+            )
+        }
     }
 
     fun postReminderNotification(
@@ -464,7 +483,8 @@ class ReminderNotificationHelper @Inject constructor(
         // support the protocol and grant this app Focus Notification permission.
         // Use generic wording in vendor metadata; private note details stay in
         // the regular notification and are never included in the island payload.
-        if (supportsHyperIsland()) {
+        val useNativeLive = canPostNativeLiveAlerts()
+        if (!useNativeLive && supportsHyperIsland()) {
             runCatching {
                 val pics = Bundle().apply {
                     putParcelable("miui.focus.pic_notex", Icon.createWithResource(context, R.mipmap.ic_launcher))
@@ -475,7 +495,79 @@ class ReminderNotificationHelper @Inject constructor(
         }
         // Permission can change while the receiver is preparing the notification.
         runCatching { NotificationManagerCompat.from(context).notify(reminderId.hashCode(), notification) }
+            .onSuccess {
+                if (useNativeLive) postNativeLiveAlert(reminderId, displayTitle, contentPi)
+            }
             .onFailure { Log.w("NotexReminders", "Could not post reminder notification", it) }
+    }
+
+    /** Uses the public Android 16 API, without Xiaomi registration or special privileges. */
+    fun canPostNativeLiveAlerts(): Boolean {
+        if (Build.VERSION.SDK_INT < ANDROID_16 || !ReminderDeliveryPermissions.canNotify(context)) return false
+        return runCatching {
+            val manager = context.getSystemService(NotificationManager::class.java)
+                ?: return@runCatching false
+            // Public API introduced in 36. Reflection is only for compileSdk 35 compatibility.
+            NotificationManager::class.java.getMethod("canPostPromotedNotifications").invoke(manager) == true
+        }.getOrDefault(false)
+    }
+
+    internal fun buildNativeLiveAlert(
+        displayTitle: String,
+        contentIntent: PendingIntent,
+        nowMillis: Long = System.currentTimeMillis()
+    ): android.app.Notification {
+        // An active, user-scheduled reminder alert has a defined 12-second lifetime.
+        // Android owns the expiry even if the process is killed; no service/overlay is needed.
+        return NotificationCompat.Builder(context, LIVE_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_notex_notification)
+            .setContentTitle(displayTitle.ifBlank { "Reminder" })
+            .setContentText("Reminder due")
+            .setContentIntent(contentIntent)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setWhen(nowMillis + LIVE_ALERT_MILLIS)
+            .setShowWhen(true)
+            .setUsesChronometer(true)
+            .setChronometerCountDown(true)
+            .setTimeoutAfter(LIVE_ALERT_MILLIS)
+            .addExtras(Bundle().apply {
+                putBoolean(EXTRA_PROMOTED, true)
+                putCharSequence(EXTRA_SHORT_TEXT, "Due")
+            })
+            .build()
+    }
+
+    private fun postNativeLiveAlert(
+        reminderId: String,
+        displayTitle: String,
+        contentIntent: PendingIntent
+    ): Boolean = runCatching {
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return@runCatching false
+        val channel = manager.getNotificationChannel(LIVE_CHANNEL_ID) ?: return@runCatching false
+        if (channel.importance <= NotificationManager.IMPORTANCE_MIN) return@runCatching false
+        val live = buildNativeLiveAlert(displayTitle, contentIntent)
+        // Separate transient ID keeps the durable normal reminder available after the island expires.
+        NotificationManagerCompat.from(context).notify(LIVE_TAG, reminderId.hashCode(), live)
+        true
+    }.getOrElse {
+        Log.w("NotexReminders", "Could not display native Live Update", it)
+        false
+    }
+
+    fun previewNativeLiveAlert(): Boolean {
+        ensureChannelCreated()
+        if (!canPostNativeLiveAlerts()) return false
+        val pi = PendingIntent.getActivity(
+            context, 0x4E4F5445,
+            Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        return postNativeLiveAlert("notex-live-preview", "Notex test reminder", pi)
     }
 
     private fun supportsHyperIsland(): Boolean = runCatching {
@@ -507,6 +599,7 @@ class ReminderNotificationHelper @Inject constructor(
 
     fun dismissNotification(reminderId: String) {
         NotificationManagerCompat.from(context).cancel(reminderId.hashCode())
+        NotificationManagerCompat.from(context).cancel(LIVE_TAG, reminderId.hashCode())
     }
 }
 

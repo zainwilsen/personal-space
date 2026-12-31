@@ -5,6 +5,8 @@ import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.widget.Toast
+import app.notex.vault.data.reminder.ReminderNotificationHelper
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
@@ -413,6 +415,31 @@ fun GeneralSettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
                             .fillMaxWidth()
                             .testTag("btn_general_enable_notifications")
                     )
+                }
+            }
+
+            if (Build.VERSION.SDK_INT >= 36) {
+                BauhausSurfaceCard(elevated = true) {
+                    Text(
+                        text = "Live Updates",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    BauhausOutlinedButton(
+                        text = "Test HyperIsland",
+                        onClick = {
+                            val sent = ReminderNotificationHelper(context.applicationContext).previewNativeLiveAlert()
+                            if (!sent) {
+                                Toast.makeText(
+                                    context, "Allow Live updates in notification settings.", Toast.LENGTH_LONG
+                                ).show()
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth().testTag("btn_test_live_island")
+                    )
+                    TextButton(onClick = { openAppNotificationSettings() }) {
+                        Text("Live updates settings", color = BauhausColors.Blue)
+                    }
                 }
             }
 

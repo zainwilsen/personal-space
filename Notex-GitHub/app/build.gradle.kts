@@ -15,8 +15,8 @@ android {
         applicationId = "app.notex"
         minSdk = 28
         targetSdk = 35
-        versionCode = 28
-        versionName = "1.4.3"
+        versionCode = 29
+        versionName = "1.4.4"
 
         // Ship only the 64-bit ARM native libraries (SQLCipher). POCO F7 and every modern
         // Android phone is arm64-v8a; dropping other ABIs cuts the APK roughly in half.
