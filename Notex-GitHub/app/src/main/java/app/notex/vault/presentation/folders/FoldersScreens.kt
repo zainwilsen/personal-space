@@ -1208,29 +1208,10 @@ fun FolderDetailsScreen(
                     }
                 }
 
-                item {
-                    BauhausSectionHeader(title = "Notes")
-                }
-
-                if (recordsInFolder.isEmpty()) {
+                if (recordsInFolder.isNotEmpty()) {
                     item {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .fillParentMaxHeight(if (subfolders.isEmpty()) 0.62f else 0.36f)
-                                .testTag("folder_empty_no_records"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "No Notes",
-                                style = MaterialTheme.typography.headlineMedium.copy(
-                                    fontWeight = FontWeight.Bold
-                                ),
-                                color = BauhausColors.SecondaryText
-                            )
-                        }
+                        BauhausSectionHeader(title = "Notes")
                     }
-                } else {
                     items(recordsInFolder, key = { "frec_${it.id}" }) { rec ->
                         RecordRowWithSmartMenuCard(
                             record = rec,

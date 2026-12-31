@@ -41,6 +41,7 @@ import app.notex.vault.presentation.folders.FoldersViewModel
 import app.notex.vault.presentation.launch.LaunchAnimationScreen
 import app.notex.vault.presentation.records.AllRecordsScreen
 import app.notex.vault.presentation.records.NoteHighlighterPalette
+import app.notex.vault.presentation.records.NoteReminderDialog
 import app.notex.vault.presentation.records.NotePdfExporter
 import app.notex.vault.presentation.records.RecordDetailScreen
 import app.notex.vault.presentation.records.RecordEditorScreen
@@ -297,6 +298,52 @@ class NotexComposeUiTest {
     }
 
     @Test
+    fun `Folder with only subfolders hides Notes section and empty note message`() {
+        rig.sessionManager.ensureAutoUnlocked()
+        val folder = runBlocking {
+            val parent = rig.repository.createFolder("Parent Folder", parentFolderId = null, color = FolderAccentColor.BLUE)
+            rig.repository.createFolder("Child Folder", parentFolderId = parent.id, color = FolderAccentColor.BLUE)
+            rig.repository.preloadStartupData()
+            parent
+        }
+        val viewModel = FoldersViewModel(rig.repository)
+        composeTestRule.setContent {
+            NotexTheme(preferReducedMotion = true) {
+                FolderDetailsScreen(
+                    folderId = folder.id,
+                    viewModel = viewModel,
+                    onBack = {},
+                    onOpenSubfolder = {},
+                    onOpenRecord = {},
+                    onCreateRecordInFolder = {}
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("Subfolders").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Child Folder").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Notes").assertDoesNotExist()
+        composeTestRule.onNodeWithText("No Notes").assertDoesNotExist()
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "en-rUS-w360dp-h800dp-440dpi")
+    fun `Note reminder calendar displays all seven weekdays at compact width`() {
+        composeTestRule.setContent {
+            NotexTheme(preferReducedMotion = true) {
+                NoteReminderDialog(onDismiss = {}, onConfirm = {})
+            }
+        }
+        composeTestRule.onNodeWithTag("reminder_calendar").assertIsDisplayed()
+        listOf("Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday").forEach { day ->
+            composeTestRule.onNodeWithContentDescription(day, useUnmergedTree = true).assertIsDisplayed()
+        }
+        composeTestRule.onNodeWithTag("reminder_time_chip").performClick()
+        composeTestRule.onNodeWithTag("reminder_date_chip").performClick()
+        composeTestRule.onNodeWithContentDescription("Saturday", useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    @Test
     fun `FolderDetailsScreen Note card shows ONLY Title without body snippet while preserving card size`() {
         rig.sessionManager.ensureAutoUnlocked()
         val (folder, savedNote) = runBlocking {
@@ -334,6 +381,8 @@ class NotexComposeUiTest {
 
         composeTestRule.onNodeWithTag("bauhaus_note_file_icon", useUnmergedTree = true).assertIsDisplayed()
         composeTestRule.onNodeWithText("System Architecture").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Notes").assertIsDisplayed()
+        composeTestRule.onNodeWithText("No Notes").assertDoesNotExist()
         composeTestRule.onNodeWithTag("note_snippet_${savedNote.id}", useUnmergedTree = true).assertDoesNotExist()
         composeTestRule.onNodeWithText("Core Idea • Clean modular layers with zero lock-in").assertDoesNotExist()
     }

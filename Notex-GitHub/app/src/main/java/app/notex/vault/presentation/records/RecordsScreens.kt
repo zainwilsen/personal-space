@@ -37,6 +37,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -140,10 +141,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
@@ -157,6 +160,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -212,6 +216,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import javax.inject.Inject
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 private const val READING_PREFS_NAME = "ps_reading_ui"
 private const val KEY_READING_LAYER_MODE = "reading_layer_mode"
@@ -3742,82 +3747,135 @@ fun NoteReminderDialog(
     val selectedDateLabel = DateFormatters.formatDate(selectedDateDisplayMillis)
         .takeIf { it != "—" } ?: selectedDate.toString()
 
-    AlertDialog(
+    // The default AlertDialog width and its text padding leave too little room for
+    // Material3's seven-column calendar on compact phones.
+    Dialog(
         onDismissRequest = onDismiss,
-        containerColor = BauhausColors.CardSurface,
-        title = { Text("Reminder", style = MaterialTheme.typography.headlineMedium) },
-        text = {
-            Column(
-                modifier = Modifier
-                    .verticalScroll(rememberScrollState())
-                    .heightIn(max = 430.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier
+                .padding(horizontal = 8.dp)
+                .widthIn(max = 420.dp)
+                .fillMaxWidth()
+                .testTag("note_reminder_dialog"),
+            color = BauhausColors.CardSurface,
+            shape = RoundedCornerShape(28.dp)
+        ) {
+            Column(modifier = Modifier.padding(vertical = 16.dp)) {
+                Text(
+                    text = "Reminder",
+                    style = MaterialTheme.typography.headlineMedium,
+                    modifier = Modifier.padding(horizontal = 20.dp)
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                Column(
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .heightIn(max = 480.dp)
+                        .verticalScroll(rememberScrollState())
                 ) {
-                    ReminderChoiceChip(
-                        label = selectedDateLabel,
-                        selected = !showTimePicker,
-                        onClick = { showTimePicker = false },
-                        modifier = Modifier.weight(1f),
-                        testTag = "reminder_date_chip"
-                    )
-                    ReminderChoiceChip(
-                        label = "%02d:%02d".format(timeState.hour, timeState.minute),
-                        selected = showTimePicker,
-                        onClick = { showTimePicker = true },
-                        modifier = Modifier.weight(1f),
-                        testTag = "reminder_time_chip"
-                    )
-                }
-                Spacer(modifier = Modifier.height(10.dp))
-                validationError?.let { error ->
-                    Text(
-                        text = error,
-                        color = BauhausColors.Red,
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                }
-                if (showTimePicker) {
-                    Box(
-                        modifier = Modifier.fillMaxWidth(),
-                        contentAlignment = Alignment.Center
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        TimePicker(state = timeState)
+                        ReminderChoiceChip(
+                            label = selectedDateLabel,
+                            selected = !showTimePicker,
+                            onClick = { showTimePicker = false },
+                            modifier = Modifier.weight(1f),
+                            testTag = "reminder_date_chip"
+                        )
+                        ReminderChoiceChip(
+                            label = "%02d:%02d".format(timeState.hour, timeState.minute),
+                            selected = showTimePicker,
+                            onClick = { showTimePicker = true },
+                            modifier = Modifier.weight(1f),
+                            testTag = "reminder_time_chip"
+                        )
                     }
-                } else {
-                    DatePicker(
-                        state = dateState,
-                        showModeToggle = false,
-                        title = null,
-                        headline = null
-                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    validationError?.let { error ->
+                        Text(
+                            text = error,
+                            color = BauhausColors.Red,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(horizontal = 20.dp)
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                    }
+                    if (showTimePicker) {
+                        Box(
+                            modifier = Modifier.fitReminderPicker(minWidth = 320.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            TimePicker(state = timeState)
+                        }
+                    } else {
+                        DatePicker(
+                            state = dateState,
+                            modifier = Modifier
+                                .fitReminderPicker(minWidth = 360.dp)
+                                .testTag("reminder_calendar"),
+                            showModeToggle = false,
+                            title = null,
+                            headline = null
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    TextButton(onClick = onDismiss) { Text("Cancel", color = BauhausColors.Black) }
+                    TextButton(
+                        onClick = {
+                            val triggerAt = selectedDate
+                                .atTime(timeState.hour, timeState.minute)
+                                .atZone(zone)
+                                .toInstant()
+                                .toEpochMilli()
+                            if (triggerAt <= System.currentTimeMillis()) {
+                                validationError = "Choose a future date and time."
+                            } else {
+                                validationError = null
+                                onConfirm(triggerAt)
+                            }
+                        }
+                    ) { Text("Set", color = BauhausColors.Red) }
                 }
             }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = {
-                    val triggerAt = selectedDate
-                        .atTime(timeState.hour, timeState.minute)
-                        .atZone(zone)
-                        .toInstant()
-                        .toEpochMilli()
-                    if (triggerAt <= System.currentTimeMillis()) {
-                        validationError = "Choose a future date and time."
-                    } else {
-                        validationError = null
-                        onConfirm(triggerAt)
-                    }
-                }
-            ) { Text("Set", color = BauhausColors.Red) }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel", color = BauhausColors.Black) }
         }
-    )
+    }
+}
+
+// Keep the native Material3 picker and its date navigation. Only on screens
+// narrower than its intrinsic layout, uniformly fit the complete picker so
+// the last column remains visible and selectable (including at larger display sizes).
+private fun Modifier.fitReminderPicker(minWidth: Dp): Modifier = layout { measurable, constraints ->
+    if (!constraints.hasBoundedWidth) {
+        val placeable = measurable.measure(constraints)
+        layout(placeable.width, placeable.height) { placeable.placeRelative(0, 0) }
+    } else {
+        val availableWidth = constraints.maxWidth
+        val pickerWidth = maxOf(availableWidth, minWidth.roundToPx())
+        val placeable = measurable.measure(
+            constraints.copy(minWidth = pickerWidth, maxWidth = pickerWidth)
+        )
+        val scale = availableWidth.toFloat() / pickerWidth
+        val fittedHeight = constraints.constrainHeight((placeable.height * scale).roundToInt())
+        layout(availableWidth, fittedHeight) {
+            placeable.placeWithLayer(0, 0) {
+                scaleX = scale
+                scaleY = scale
+                transformOrigin = TransformOrigin(0f, 0f)
+            }
+        }
+    }
 }
 
 @Composable
